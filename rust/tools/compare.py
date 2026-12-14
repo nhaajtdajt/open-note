@@ -11,8 +11,13 @@ from PIL import Image, ImageChops
 FAINT = 24  # a channel may differ this much (antialiasing)
 
 
+def flat(file: Path) -> Image.Image:
+    picture = Image.open(file).convert("RGBA")  # see-through parts over gray
+    return Image.alpha_composite(Image.new("RGBA", picture.size, "gray"), picture).convert("RGB")
+
+
 def compare(a: Path, b: Path, out: Path) -> str:
-    one, two = Image.open(a).convert("RGB"), Image.open(b).convert("RGB")
+    one, two = flat(a), flat(b)
     size = (max(one.width, two.width), max(one.height, two.height))
     same = [Image.new("RGB", size, "magenta") for _ in range(2)]
     same[0].paste(one)
