@@ -130,7 +130,7 @@ impl Layout {
     fn lay(&self, line: &mut Line, width: f32) {
         if let Some(embed) = &line.embed {
             // The row follows the attachment (WPF's MaxHeight stacking), which has a margin of 3 above and below.
-            let height = (embed.borrow().size(self.embed_width, self.scale).h + 6.0).max(self.look.text.height());
+            let height = (embed.borrow().size_with_text(self.embed_width, self.scale, self.look.text).h + 6.0).max(self.look.text.height());
             line.cache = Cache { epoch: self.epoch, width, single: None, height, laid: None };
             return;
         }
@@ -205,7 +205,7 @@ impl Layout {
     /// An attachment's box, from the top left corner of the text.
     pub fn embed_box(&self, doc: &Document, line: usize) -> Option<Rect> {
         let l = doc.line(line);
-        let size = l.embed.as_ref()?.borrow().size(self.embed_width, self.scale);
+        let size = l.embed.as_ref()?.borrow().size_with_text(self.embed_width, self.scale, self.look.text);
         Some(Rect::new(self.indent(l), self.tops[line] + 3.0, size.w, size.h))
     }
 

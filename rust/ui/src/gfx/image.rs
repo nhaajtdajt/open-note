@@ -97,6 +97,11 @@ pub fn decode_file(file: &Path, width: u32) -> Result<Pixels> {
     unsafe { decode_frame(&file_decoder(file)?.GetFrame(0)?, width) }
 }
 
+/// Saves the first frame with its original pixel format where PNG supports it.
+pub fn encode_png_file(file: &Path) -> Result<Vec<u8>> {
+    unsafe { encode_png(&file_decoder(file)?.GetFrame(0)?.cast()?) }
+}
+
 /// The same for a picture in memory.
 pub fn decode(bytes: &[u8], width: u32) -> Result<Pixels> {
     unsafe { decode_frame(&bytes_decoder(bytes)?.GetFrame(0)?, width) }
@@ -137,8 +142,12 @@ fn read(source: &IWICBitmapSource) -> Result<Pixels> {
         let source = converted(source, &GUID_WICPixelFormat32bppPBGRA)?;
         let (mut w, mut h) = (0, 0);
         source.GetSize(&mut w, &mut h)?;
-        let mut data = vec![0; w as usize * h as usize * 4];
-        source.CopyPixels(std::ptr::null(), w * 4, &mut data)?;
+        let stride = w.checked_mul(4).ok_or(windows::Win32::Foundation::E_OUTOFMEMORY)?;
+        let size = stride.checked_mul(h).ok_or(windows::Win32::Foundation::E_OUTOFMEMORY)? as usize;
+        let mut data = Vec::new();
+        data.try_reserve_exact(size).map_err(|_| windows::Win32::Foundation::E_OUTOFMEMORY)?;
+        data.resize(size, 0);
+        source.CopyPixels(std::ptr::null(), stride, &mut data)?;
         Ok(Pixels { w, h, data })
     }
 }
@@ -168,7 +177,12 @@ impl Pixels {
     }
 
     pub fn to_png(&self) -> Result<Vec<u8>> {
-        unsafe {
+        encode_png(&converted(&self.source()?, &GUID_WICPixelFormat32bppBGRA)?)
+    }
+}
+
+fn encode_png(source: &IWICBitmapSource) -> Result<Vec<u8>> {
+    unsafe {
             let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
             let encoder = wic()?.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
             encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
@@ -176,10 +190,17 @@ impl Pixels {
             encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
             let frame = frame.ok_or(windows::Win32::Foundation::E_FAIL)?;
             frame.Initialize(None)?;
-            frame.SetSize(self.w, self.h)?;
-            let mut format = GUID_WICPixelFormat32bppBGRA;
+            let (mut width, mut height) = (0, 0);
+            source.GetSize(&mut width, &mut height)?;
+            frame.SetSize(width, height)?;
+            let original = source.GetPixelFormat()?;
+            let mut format = original;
             frame.SetPixelFormat(&mut format)?;
-            frame.WriteSource(&converted(&self.source()?, &format)?, std::ptr::null())?;
+            if format == original {
+                frame.WriteSource(source, std::ptr::null())?;
+            } else {
+                frame.WriteSource(&converted(source, &format)?, std::ptr::null())?;
+            }
             frame.Commit()?;
             encoder.Commit()?;
             let mut end = 0;
@@ -188,9 +209,10 @@ impl Pixels {
             let bytes = std::slice::from_raw_parts(GlobalLock(memory) as *const u8, end as usize).to_vec();
             let _ = GlobalUnlock(memory);
             Ok(bytes)
-        }
     }
+}
 
+impl Pixels {
     /// Turned the way its EXIF orientation says.
     fn upright(self, orientation: u16) -> Pixels {
         if !(2..=8).contains(&orientation) {
@@ -232,6 +254,12 @@ impl Image {
         let size = D2D_SIZE_U { width: p.w, height: p.h };
         let bitmap = unsafe { factories().target.CreateBitmap(size, Some(p.data.as_ptr().cast()), p.w * 4, &super::bitmap_properties())? };
         Ok(Image { bitmap, w: p.w, h: p.h })
+    }
+
+    /// Reuses the drawing bitmap for the next frame of a video.
+    pub fn update(&self, p: &Pixels) -> bool {
+        (self.w, self.h) == (p.w, p.h) && p.data.len() == p.w as usize * p.h as usize * 4
+            && unsafe { self.bitmap.CopyFromMemory(None, p.data.as_ptr().cast(), p.w * 4) }.is_ok()
     }
 
     /// Decodes an embedded picture, at most `width` pixels wide (0: its full size).

@@ -73,6 +73,7 @@ pub struct Editor {
     laid: (u64, u32, Rect),
     /// Where the text shows: the rectangle without padding and scroll bars.
     view: Rect,
+    shown: std::ops::Range<usize>,
     scroll: Point,
     bar: ScrollBar,
     across: ScrollBar,
@@ -111,6 +112,7 @@ impl Editor {
             layout: Layout::new(look),
             laid: (u64::MAX, 0, Rect::default()),
             view: Rect::default(),
+            shown: 0..0,
             scroll: Point::default(),
             bar: ScrollBar::new(bars, false),
             across: ScrollBar::new(bars, true),
