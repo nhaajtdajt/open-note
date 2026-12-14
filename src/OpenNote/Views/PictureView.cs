@@ -27,7 +27,7 @@ namespace OpenNote.Views;
 /// rebuilt on load, so nothing else needs to be serialized.
 /// </para>
 /// </summary>
-public sealed class PictureView : FrameworkElement
+public sealed class PictureView : AttachmentView
 {
     const double Radius = 6;
     const int DecodeStep = 128;           // re-decode in steps, not on every pixel of a resize
@@ -78,8 +78,7 @@ public sealed class PictureView : FrameworkElement
         Loaded += (_, _) => Sharpen();
     }
 
-    /// <summary>Full path of the picture file. Setting it loads the picture.</summary>
-    public string File
+    public override string File
     {
         get => _file;
         set
@@ -91,14 +90,7 @@ public sealed class PictureView : FrameworkElement
         }
     }
 
-    /// <summary>Path as stored in the note ("images/….png").</summary>
-    public string RelativePath => $"images/{Path.GetFileName(_file)}";
-
-    /// <summary>
-    /// Width of the note's text area. A picture sitting inside a line of text isn't told how wide
-    /// the line is, so the note tells it (and again whenever the note is resized).
-    /// </summary>
-    public double FitWidth
+    public override double FitWidth
     {
         get => _fitWidth;
         set
@@ -110,9 +102,7 @@ public sealed class PictureView : FrameworkElement
         }
     }
 
-    /// <summary>Marks the picture as part of the selection (a blue frame).</summary>
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] // never copied along with the picture
-    public bool IsSelected
+    public override bool IsSelected
     {
         get => _selected;
         set

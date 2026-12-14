@@ -48,8 +48,149 @@ internal sealed class NoteManager
 
     public void RestoreWindows()
     {
-        foreach (var note in _data.Notes.Where(n => n.State == NoteState.Visible).ToList())
+        foreach (var note in OpenNotes())
             OpenWindow(note, activate: false);
+    }
+
+    // ---------- Tabs: several notes in one window (see NoteTabs) ----------
+
+    /// <summary>The notes sharing this note's window, in order (just itself when it is on its own).</summary>
+    public List<Note> Tabs(Note note) => NoteTabs.Tabs(_data, note);
+
+    /// <summary>Brings a tab to the front of its window.</summary>
+    public void ShowTab(Note note) => Switch(NoteTabs.Front(_data, note), note, activate: true);
+
+    /// <summary>Shows <paramref name="to"/> in the place of <paramref name="from"/>, another tab of the same window.</summary>
+    void Switch(Note from, Note to, bool activate)
+    {
+        NoteTabs.Activate(_data, to);
+        if (from != to)
+        {
+            TakePlace(from, to);
+            OpenWindow(to, activate);
+            if (_windows.TryGetValue(from.Id, out var old))
+                old.LeaveFront(); // only once the new one shows, so the desktop never flashes through
+        }
+        else
+            OpenWindow(to, activate);
+        NoteMoved();
+    }
+
+    void TakePlace(Note from, Note to)
+    {
+        (to.X, to.Y, to.Width, to.Height, to.RestoreWidth, to.RestoreHeight) = (from.X, from.Y, from.Width, from.Height, from.RestoreWidth, from.RestoreHeight);
+        if (_windows.TryGetValue(to.Id, out var window))
+            window.MoveToSavedPlace();
+    }
+
+    /// <summary>Puts a note (and its tabs) into another note's window. Nothing in either note changes.</summary>
+    public void MergeNotes(Note moved, Note target)
+    {
+        var host = NoteTabs.Front(_data, target);
+        var front = NoteTabs.Front(_data, moved);
+        if (host == front)
+            return;
+        NoteTabs.Merge(_data, front, host);
+        TakePlace(host, front);
+        OpenWindow(front, activate: true);
+        _windows[front.Id].UpdateTabs();
+        if (_windows.TryGetValue(host.Id, out var old))
+            _windows[front.Id].Land(old.LeaveFront);
+        Changed();
+    }
+
+    /// <summary>Takes a tab out as a note on its own: at the mouse and still being dragged, or just beside the window.</summary>
+    public void DetachTab(Note note, PixelPoint? mouse)
+    {
+        var tabs = Tabs(note);
+        if (tabs.Count < 2)
+            return;
+        var front = NoteTabs.Front(_data, note);
+        NoteTabs.Detach(_data, note);
+        if (front == note)
+        {
+            // The rest stay where they were; this window is the one that moves away.
+            int at = tabs.IndexOf(note);
+            var next = NoteTabs.Front(_data, tabs[at + 1 < tabs.Count ? at + 1 : at - 1]);
+            TakePlace(note, next);
+            OpenWindow(next, activate: false);
+            _windows[next.Id].UpdateTabs();
+        }
+        else
+        {
+            TakePlace(front, note);
+            _windows[front.Id].UpdateTabs();
+        }
+        (note.X, note.Y) = mouse is { } spot ? (spot.X - 70, spot.Y - 36) : (note.X + 36, note.Y + 36);
+        OpenWindow(note, activate: true);
+        var window = _windows[note.Id];
+        window.MoveToSavedPlace();
+        window.UpdateTabs();
+        if (mouse is null)
+            window.PopOut();
+        else
+            window.CarryOn();
+        Changed();
+    }
+
+    public void MoveTab(Note note, int index)
+    {
+        NoteTabs.Move(_data, note, index);
+        NoteMoved();
+    }
+
+    public void CloseAllTabs(Note note)
+    {
+        var front = NoteTabs.Front(_data, note);
+        foreach (var tab in Tabs(note).OrderBy(n => n == front)) // the front one last: no need to show each in turn
+            CloseNote(tab);
+    }
+
+    /// <summary>Notes on the desktop that aren't in this one's window already.</summary>
+    public List<Note> JoinableFor(Note note)
+    {
+        var tabs = Tabs(note);
+        return OpenNotes().Where(n => !tabs.Contains(n)).ToList();
+    }
+
+    /// <summary>The topmost other note with its top under the mouse.</summary>
+    public NoteWindow? NoteUnder(NoteWindow dragged, nint from, PixelPoint mouse)
+    {
+        var candidates = _windows.Values.Where(w => w != dragged && w.TakesDropAt(mouse)).ToDictionary(w => w.Handle);
+        if (candidates.Count == 0)
+            return null;
+        for (nint h = Native.Win32.WindowBelow(from); h != 0; h = Native.Win32.WindowBelow(h))
+            if (candidates.TryGetValue(h, out var window))
+                return window;
+        return null;
+    }
+
+    /// <summary>
+    /// Takes a note off the desktop. When it is the front tab, its neighbour is shown in its place
+    /// first; when it is another one, the strip just loses it.
+    /// </summary>
+    void Leave(Note note, Action leave)
+    {
+        var tabs = Tabs(note);
+        bool front = NoteTabs.Front(_data, note) == note;
+        bool showing = _windows.TryGetValue(note.Id, out var window) && window.IsVisible;
+        int at = tabs.IndexOf(note);
+        leave();
+        if (tabs.Count > 1)
+        {
+            var next = front ? tabs[at + 1 < tabs.Count ? at + 1 : at - 1] : NoteTabs.Front(_data, tabs.First(n => n != note));
+            if (front)
+            {
+                NoteTabs.Activate(_data, next);
+                TakePlace(note, next);
+                if (showing)
+                    OpenWindow(next, activate: true);
+            }
+            if (_windows.TryGetValue(next.Id, out var shown))
+                shown.UpdateTabs();
+        }
+        CloseWindow(note);
+        Changed();
     }
 
     /// <summary>The first note, in the display language: a few things to try.</summary>
@@ -135,8 +276,11 @@ internal sealed class NoteManager
     /// <summary>Shows a note (restoring it from hidden or archived) and focuses it.</summary>
     public void ShowNote(Note note)
     {
+        var front = NoteTabs.Front(_data, note); // before it counts as a tab again
         note.State = NoteState.Visible;
-        OpenWindow(note, activate: true);
+        bool replaces = front != note && _windows.TryGetValue(front.Id, out var window) && window.IsVisible;
+        Switch(replaces ? front : note, note, activate: true);
+        _windows[note.Id].UpdateTabs();
         Changed();
     }
 
@@ -152,9 +296,7 @@ internal sealed class NoteManager
             DeleteForever(note);
             return;
         }
-        note.State = NoteState.Hidden;
-        CloseWindow(note);
-        Changed();
+        Leave(note, () => note.State = NoteState.Hidden);
     }
 
     public void ArchiveNote(Note note)
@@ -165,30 +307,33 @@ internal sealed class NoteManager
             DeleteForever(note);
             return;
         }
-        note.State = NoteState.Archived;
-        CloseWindow(note);
-        Changed();
+        Leave(note, () => note.State = NoteState.Archived);
     }
 
-    /// <summary>A title being typed (F2) is kept: the × and the menu don't take focus, so it isn't committed by itself.</summary>
+    /// <summary>
+    /// A title being typed (F2) is kept: the × and the menu don't take focus, so it isn't committed
+    /// by itself. A recording still running is stopped and added. Either can make an empty note one to keep.
+    /// </summary>
     void CommitTitle(Note note)
     {
         if (_windows.TryGetValue(note.Id, out var window))
-            window.CommitTitleEdit();
+            window.FinishInput();
     }
 
     public void DeleteForever(Note note)
     {
-        CloseWindow(note);
-        _data.Notes.Remove(note);
-        _data.FocusSet.Remove(note.Id);
-        Changed();
+        Leave(note, () =>
+        {
+            NoteTabs.Detach(_data, note);
+            _data.Notes.Remove(note);
+            _data.FocusSet.Remove(note.Id);
+        });
     }
 
     /// <summary>Shows every visible-state note above other apps. Returns false when there are none.</summary>
     public bool BringAllToFront()
     {
-        var visible = _data.Notes.Where(n => n.State == NoteState.Visible).ToList();
+        var visible = OpenNotes();
         if (visible.Count == 0)
             return false;
 
@@ -197,7 +342,7 @@ internal sealed class NoteManager
         foreach (var note in visible)
             _windows[note.Id].BringToFront();
 
-        var focus = _lastActive is { } id && _windows.TryGetValue(id, out var last) ? last : _windows[visible[^1].Id];
+        var focus = _windows[(visible.Find(n => n.Id == _lastActive) ?? visible[^1]).Id];
         focus.ActivateAndFocus();
         return true;
     }
@@ -210,17 +355,15 @@ internal sealed class NoteManager
         App.Instance.TrimSoon(TimeSpan.FromSeconds(2));
     }
 
-    List<Note> OpenNotes() => _data.Notes.Where(n => n.State == NoteState.Visible).ToList();
+    /// <summary>The notes whose windows are on the desktop: of notes sharing a window, the front tab.</summary>
+    List<Note> OpenNotes() => _data.Notes.Where(n => n.State == NoteState.Visible && NoteTabs.Front(_data, n) == n).ToList();
 
     HashSet<Guid> ShowingIds() =>
         OpenNotes().Where(n => _windows.TryGetValue(n.Id, out var w) && w.IsVisible).Select(n => n.Id).ToHashSet();
 
-    /// <summary>The saved selection, without notes that were hidden, archived or deleted since.</summary>
-    HashSet<Guid> SavedSelection()
-    {
-        var open = OpenNotes().Select(n => n.Id).ToHashSet();
-        return _data.FocusSet.Where(open.Contains).ToHashSet();
-    }
+    /// <summary>The saved selection, without notes that were hidden, archived or deleted since. One picked tab picks its window.</summary>
+    HashSet<Guid> SavedSelection() =>
+        OpenNotes().Where(n => Tabs(n).Any(IsInSelection)).Select(n => n.Id).ToHashSet();
 
     /// <summary>True when the note is in the saved selection (the pin button; the Ctrl+Alt+P list).</summary>
     public bool IsInSelection(Note note) => _data.FocusSet.Contains(note.Id);

@@ -156,7 +156,7 @@ internal partial class NotesListWindow : Window
     {
         var title = note.Title.Length > 40 ? note.Title[..40] + "…" : note.Title;
         var answer = MessageBox.Show(this, Ui.T("Delete \"{0}\" permanently?\nThis can't be undone.", title),
-            "Open Note", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            AppIdentity.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer == MessageBoxResult.Yes)
             _manager.DeleteForever(note);
     }

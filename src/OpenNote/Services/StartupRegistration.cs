@@ -6,7 +6,7 @@ namespace OpenNote.Services;
 internal static class StartupRegistration
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string ValueName = "OpenNote";
+    const string ValueName = Core.AppIdentity.Folder;
 
     static string Command => $"\"{Environment.ProcessPath}\"";
 

@@ -2,19 +2,19 @@ using System.Text;
 
 namespace OpenNote.Core;
 
-/// <summary>A run of text with its emphasis and its text color (a <see cref="TextColor.Tag"/>, null for the note's own ink).</summary>
-public readonly record struct StyledSpan(string Text, bool Bold, bool Italic, string? Color = null);
+/// <summary>A run of text with its emphasis, its text color (a <see cref="TextColor.Tag"/>, null for the note's own ink) and whether it is struck through.</summary>
+public readonly record struct StyledSpan(string Text, bool Bold, bool Italic, string? Color = null, bool Strike = false);
 
 /// <summary>
 /// Bold and italic stored inside plain text, Markdown-style: **bold**, *italic*, ***both***.
-/// Text color wraps them: {red}**bold red**{/}. A literal asterisk is written as \*, a literal
+/// Text color wraps them: {red}**bold red**{/}, and strikethrough wraps all: {s}{red}gone{/}{/s}. A literal asterisk is written as \*, a literal
 /// tag as \{red}, and backslashes right before an asterisk or a tag are doubled (so "path\" next
 /// to bold text survives); other backslashes, as in C:\Users, are stored as is.
 /// Notes stay readable plain text on disk and in search.
 /// </summary>
 public static class InlineMarkup
 {
-    const string CloseTag = "{/}";
+    const string CloseTag = "{/}", StrikeOpen = "{s}", StrikeClose = "{/s}";
     static readonly string[] OpenTags = Palette.TextColors.Select(c => "{" + c.Tag + "}").ToArray();
 
     public static List<StyledSpan> Parse(string text)
@@ -24,10 +24,41 @@ public static class InlineMarkup
             return text.Length == 0 ? [] : [new StyledSpan(text, false, false)];
         var spans = new List<StyledSpan>();
         int from = 0, i = 0;
+        bool noCloseLeft = false; // see ParseColors
+        while (i < text.Length)
+        {
+            if (text[i] == '\\')
+            {
+                i = SkipBackslashes(text, i);
+                continue;
+            }
+            if (!noCloseLeft && IsAt(text, i, StrikeOpen))
+            {
+                int start = i + StrikeOpen.Length;
+                int close = FindTag(text, start, text.Length, StrikeClose);
+                noCloseLeft = close < 0;
+                if (close > start)
+                {
+                    ParseColors(text, from, i, false, spans);
+                    ParseColors(text, start, close, true, spans);
+                    i = from = close + StrikeClose.Length;
+                    continue;
+                }
+            }
+            i++;
+        }
+        ParseColors(text, from, text.Length, false, spans);
+        return spans;
+    }
+
+    /// <summary>Text colors, bold and italic in text[from..end], struck through or not.</summary>
+    static void ParseColors(string text, int from, int end, bool strike, List<StyledSpan> spans)
+    {
+        int i = from;
         // Once no "{/}" is left after some point, none is after any later point either: stop looking,
         // or text full of unclosed tags (a pasted or imported note) would take quadratic time.
         bool noCloseLeft = false;
-        while (i < text.Length)
+        while (i < end)
         {
             if (text[i] == '\\')
             {
@@ -36,23 +67,22 @@ public static class InlineMarkup
             }
             int k = text[i] == '{' && !noCloseLeft ? OpenTagAt(text, i) : -1; // every colour tag starts with {
             int start = k >= 0 ? i + OpenTags[k].Length : i;
-            int close = k >= 0 ? FindCloseTag(text, start) : -1;
+            int close = k >= 0 ? FindTag(text, start, end, CloseTag) : -1;
             noCloseLeft |= k >= 0 && close < 0;
             if (close > start)
             {
-                ParseEmphasis(text, from, i, null, spans);
-                ParseEmphasis(text, start, close, Palette.TextColors[k].Tag, spans);
+                ParseEmphasis(text, from, i, null, strike, spans);
+                ParseEmphasis(text, start, close, Palette.TextColors[k].Tag, strike, spans);
                 i = from = close + CloseTag.Length;
                 continue;
             }
             i++;
         }
-        ParseEmphasis(text, from, text.Length, null, spans);
-        return spans;
+        ParseEmphasis(text, from, end, null, strike, spans);
     }
 
     /// <summary>Bold and italic in text[start..end], all in one color.</summary>
-    static void ParseEmphasis(string text, int start, int end, string? color, List<StyledSpan> spans)
+    static void ParseEmphasis(string text, int start, int end, string? color, bool strike, List<StyledSpan> spans)
     {
         var plain = new StringBuilder();
         int i = start;
@@ -77,10 +107,10 @@ public static class InlineMarkup
                 {
                     if (plain.Length > 0)
                     {
-                        spans.Add(new StyledSpan(plain.ToString(), false, false, color));
+                        spans.Add(new StyledSpan(plain.ToString(), false, false, color, strike));
                         plain.Clear();
                     }
-                    spans.Add(new StyledSpan(Unescape(text, contentStart, close), run >= 2, run != 2, color));
+                    spans.Add(new StyledSpan(Unescape(text, contentStart, close), run >= 2, run != 2, color, strike));
                     i = close + run;
                     continue;
                 }
@@ -89,7 +119,7 @@ public static class InlineMarkup
             i++;
         }
         if (plain.Length > 0)
-            spans.Add(new StyledSpan(plain.ToString(), false, false, color));
+            spans.Add(new StyledSpan(plain.ToString(), false, false, color, strike));
     }
 
     public static string Write(IEnumerable<StyledSpan> spans)
@@ -97,8 +127,17 @@ public static class InlineMarkup
         // Text pieces and marker pieces in order; escaping needs to see what follows each backslash.
         var pieces = new List<(string Text, bool IsMarker)>();
         string? color = null; // the color tag left open
+        bool strike = false;  // the {s} left open
         foreach (var span in Merge(spans))
         {
+            if (span.Strike != strike)
+            {
+                if (color is not null)
+                    pieces.Add((CloseTag, true));
+                color = null;
+                pieces.Add((span.Strike ? StrikeOpen : StrikeClose, true));
+                strike = span.Strike;
+            }
             if (span.Color != color)
             {
                 if (color is not null)
@@ -125,6 +164,8 @@ public static class InlineMarkup
         }
         if (color is not null)
             pieces.Add((CloseTag, true));
+        if (strike)
+            pieces.Add((StrikeClose, true));
 
         var sb = new StringBuilder();
         int backslashes = 0; // literal backslashes not written yet
@@ -161,7 +202,7 @@ public static class InlineMarkup
         {
             if (s.Text.Length == 0)
                 continue;
-            if (current is { } c && c.Bold == s.Bold && c.Italic == s.Italic && c.Color == s.Color)
+            if (current is { } c && c.Bold == s.Bold && c.Italic == s.Italic && c.Color == s.Color && c.Strike == s.Strike)
                 current = c with { Text = c.Text + s.Text };
             else
             {
@@ -183,21 +224,23 @@ public static class InlineMarkup
         return -1;
     }
 
-    static bool IsTagAt(string text, int i) =>
-        OpenTagAt(text, i) >= 0 || text.AsSpan(i).StartsWith(CloseTag, StringComparison.Ordinal);
+    static bool IsAt(string text, int i, string tag) => text.AsSpan(i).StartsWith(tag, StringComparison.Ordinal);
 
-    /// <summary>Next unescaped "{/}".</summary>
-    static int FindCloseTag(string text, int from)
+    static bool IsTagAt(string text, int i) =>
+        OpenTagAt(text, i) >= 0 || IsAt(text, i, CloseTag) || IsAt(text, i, StrikeOpen) || IsAt(text, i, StrikeClose);
+
+    /// <summary>Next unescaped <paramref name="tag"/> ("{/}" or "{/s}") before <paramref name="end"/>.</summary>
+    static int FindTag(string text, int from, int end, string tag)
     {
         int i = from;
-        while (i < text.Length)
+        while (i < end)
         {
             if (text[i] == '\\')
             {
                 i = SkipBackslashes(text, i);
                 continue;
             }
-            if (text.AsSpan(i).StartsWith(CloseTag, StringComparison.Ordinal))
+            if (IsAt(text, i, tag))
                 return i;
             i++;
         }

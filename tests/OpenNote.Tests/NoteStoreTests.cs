@@ -189,14 +189,14 @@ public sealed class NoteStoreTests : IDisposable
     {
         var created = AppSettings.Load(_dir, out var error);
         Assert.Null(error);
-        Assert.Equal("Ctrl+Alt+N", created.NewNoteHotkey);
+        Assert.Equal(AppIdentity.HotkeyPrefix + "N", created.NewNoteHotkey);
         Assert.True(File.Exists(AppSettings.PathIn(_dir)));
 
         File.WriteAllText(AppSettings.PathIn(_dir), """{ "newNoteHotkey": "Win+Shift+N" }""");
         var edited = AppSettings.Load(_dir, out error);
         Assert.Null(error);
         Assert.Equal("Win+Shift+N", edited.NewNoteHotkey);
-        Assert.Equal("Ctrl+Alt+H", edited.ToggleAllHotkey);
+        Assert.Equal(AppIdentity.HotkeyPrefix + "H", edited.ToggleAllHotkey);
     }
 
     [Fact]
@@ -207,7 +207,7 @@ public sealed class NoteStoreTests : IDisposable
         var settings = AppSettings.Load(_dir, out var error);
         Assert.NotNull(error);
         Assert.True(settings.ReadFailed);
-        Assert.Equal("Ctrl+Alt+N", settings.NewNoteHotkey);
+        Assert.Equal(AppIdentity.HotkeyPrefix + "N", settings.NewNoteHotkey);
     }
 
     [Fact]

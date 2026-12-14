@@ -14,7 +14,7 @@ internal sealed class TrayService : IDisposable
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool SetForegroundWindow(nint hwnd);
 
-    readonly TrayIcon _icon = new("Open Note");
+    readonly TrayIcon _icon = new(AppIdentity.Name);
     readonly App _app;
     readonly NoteManager _notes;
     readonly string _dataDirectory;
@@ -84,8 +84,8 @@ internal sealed class TrayService : IDisposable
 
     /// <summary>The data folder as Explorer sees it (a Store package's app data is redirected).</summary>
     string RealDataDirectory() =>
-        Packaging.IsPackaged && _dataDirectory == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenNote")
-            ? Packaging.RealLocalAppDataPath("OpenNote")
+        Packaging.IsPackaged && _dataDirectory == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppIdentity.Folder)
+            ? Packaging.RealLocalAppDataPath(AppIdentity.Folder)
             : _dataDirectory;
 
     static MenuItem Item(string text, string shortcut, Action action, bool isChecked = false)

@@ -42,6 +42,8 @@ internal static class RichText
                 var run = StyledRun(span.Text, span.Bold, span.Italic);
                 if (span.Color is not null)
                     run.Foreground = TextBrush(span.Color, darkPaper);
+                if (span.Strike)
+                    run.TextDecorations = Struck;
                 paragraph.Inlines.Add(run);
             }
             doc.Blocks.Add(paragraph);
@@ -53,15 +55,44 @@ internal static class RichText
     static readonly TextDecorationCollection NoDecorations = (TextDecorationCollection)new TextDecorationCollection().GetAsFrozen();
 
     /// <summary>
-    /// Strikes through the text of done checklist items ("☑ ") and clears it from open ones.
-    /// Drawn from the box every time, never saved: the note text stays plain.
+    /// The strikethrough the user puts on text (Ctrl+Shift+X), saved with the note. It looks like the
+    /// one a ticked item gets by itself but is told apart by an offset too small to see, so ticking
+    /// and unticking a line never takes the user's own strikethrough off, or saves the automatic one.
+    /// </summary>
+    public static readonly TextDecorationCollection Struck = (TextDecorationCollection)new TextDecorationCollection
+    {
+        new TextDecoration { Location = TextDecorationLocation.Strikethrough, PenOffset = StruckOffset, PenOffsetUnit = TextDecorationUnit.Pixel },
+    }.GetAsFrozen();
+
+    const double StruckOffset = 0.001;
+
+    /// <summary>True for text the user struck through (not a ticked item's automatic line).</summary>
+    public static bool IsStruck(TextDecorationCollection? decorations) =>
+        decorations?.Any(d => d.Location == TextDecorationLocation.Strikethrough && Math.Abs(d.PenOffset - StruckOffset) < 1e-6) == true;
+
+    /// <summary>
+    /// Strikes through the text of done checklist items ("☑ ") and clears it from open ones, except
+    /// where the user struck it. Drawn from the box every time, never saved.
     /// </summary>
     public static void MarkDoneItems(Paragraph p)
     {
         foreach (var (start, end, done) in Checklist.Items(PlainText(p)))
         {
-            if (end > start)
-                new TextRange(PositionAt(p, start), PositionAt(p, end))
+            if (end <= start)
+                continue;
+            // The parts between the user's own: splitting runs as they are marked would upset the loop, so find them first.
+            var parts = new List<(int Start, int End)>();
+            int at = 0;
+            foreach (var item in Items(p.Inlines))
+            {
+                int length = item is Run run ? run.Text.Length : 1;
+                int from = Math.Max(at, start), to = Math.Min(at + length, end);
+                if (from < to && item is Run r && !IsStruck(r.TextDecorations))
+                    parts.Add((from, to));
+                at += length;
+            }
+            foreach (var (from, to) in parts)
+                new TextRange(PositionAt(p, from), PositionAt(p, to))
                     .ApplyPropertyValue(Inline.TextDecorationsProperty, done ? TextDecorations.Strikethrough : NoDecorations);
         }
     }
@@ -95,7 +126,7 @@ internal static class RichText
         foreach (var block in doc.Blocks)
         {
             var lines = new List<string>();
-            AddBlock(block, lines);
+            AddBlock(block, lines, anyStrike: true);
             foreach (var line in lines)
             {
                 if (!first)
@@ -112,7 +143,7 @@ internal static class RichText
         doc.Blocks.OfType<Paragraph>()
             .SelectMany(p => Items(p.Inlines))
             .OfType<InlineUIContainer>()
-            .Where(c => c.Child is PictureView);
+            .Where(c => c.Child is AttachmentView);
 
     /// <summary>True when the range contains at least one picture.</summary>
     public static bool HasPicture(FlowDocument doc, TextPointer start, TextPointer end) =>
@@ -154,21 +185,22 @@ internal static class RichText
         }
     }
 
-    static void AddBlock(Block block, List<string> lines)
+    /// <param name="anyStrike">Text from elsewhere (pasted): every strikethrough counts, not only the note's own kind.</param>
+    static void AddBlock(Block block, List<string> lines, bool anyStrike = false)
     {
         switch (block)
         {
             case Paragraph p:
-                AddParagraph(p, lines);
+                AddParagraph(p, lines, anyStrike && !Checklist.Items(PlainText(p)).Any());
                 break;
             case List list:
                 foreach (var item in list.ListItems)
                     foreach (var child in item.Blocks)
-                        AddBlock(child, lines);
+                        AddBlock(child, lines, anyStrike);
                 break;
             case Section section:
                 foreach (var child in section.Blocks)
-                    AddBlock(child, lines);
+                    AddBlock(child, lines, anyStrike);
                 break;
             default:
                 lines.Add(new TextRange(block.ContentStart, block.ContentEnd).Text.TrimEnd('\r', '\n'));
@@ -180,7 +212,7 @@ internal static class RichText
     /// One paragraph becomes one line, except that every picture gets a line of its own: text
     /// typed right next to a picture is saved on the line before or after it.
     /// </summary>
-    static void AddParagraph(Paragraph p, List<string> lines)
+    static void AddParagraph(Paragraph p, List<string> lines, bool anyStrike)
     {
         var spans = new List<StyledSpan>();
         bool hadPicture = false;
@@ -200,12 +232,14 @@ internal static class RichText
                 switch (inline)
                 {
                     case Run run:
-                        spans.Add(new StyledSpan(run.Text, IsBold(run), IsItalic(run), ColorOf(run.Foreground)));
+                        bool strike = IsStruck(run.TextDecorations)
+                            || (anyStrike && run.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Strikethrough) == true);
+                        spans.Add(new StyledSpan(run.Text, IsBold(run), IsItalic(run), ColorOf(run.Foreground), strike));
                         break;
                     case LineBreak:
                         spans.Add(new StyledSpan("\n", false, false));
                         break;
-                    case InlineUIContainer { Child: PictureView picture }:
+                    case InlineUIContainer { Child: AttachmentView picture }:
                         Flush(evenIfEmpty: false);
                         lines.Add(ImageStore.Line(picture.RelativePath));
                         hadPicture = true;

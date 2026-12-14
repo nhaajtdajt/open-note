@@ -41,6 +41,9 @@ internal partial class NoteWindow
         menu.Items.Add(new Separator());
         menu.Items.Add(CommandItem("Bold", "Ctrl+B", EditingCommands.ToggleBold));
         menu.Items.Add(CommandItem("Italic", "Ctrl+I", EditingCommands.ToggleItalic));
+        var strike = Item("Strikethrough", "Ctrl+Shift+X", ToggleStrike);
+        strike.IsEnabled = !Note.IsLocked;
+        menu.Items.Add(strike);
         menu.Items.Add(TextColorMenu());
         menu.Items.Add(new Separator());
         menu.Items.Add(CommandItem("Cut", "Ctrl+X", ApplicationCommands.Cut));
@@ -91,6 +94,13 @@ internal partial class NoteWindow
         if (TitleEditor.IsVisible)
             return;
         bool onTitle = OnTitle(e);
+        if (!DragHeader() && onTitle)
+            ScheduleRename();
+    }
+
+    /// <summary>Moves the note with the mouse until the button is up; true when it actually moved.</summary>
+    bool DragHeader()
+    {
         var before = Win32.GetBounds(_hwnd);
         BeginDrag();
         try
@@ -103,8 +113,7 @@ internal partial class NoteWindow
         }
         bool moved = Win32.GetBounds(_hwnd) != before;
         EndDrag(moved);
-        if (!moved && onTitle)
-            ScheduleRename();
+        return moved;
     }
 
     /// <summary>Width of the header's title column, between the badge and the buttons.</summary>
@@ -116,6 +125,8 @@ internal partial class NoteWindow
     /// </summary>
     bool OnTitle(MouseButtonEventArgs e)
     {
+        if (Grouped)
+            return false; // a click on a tab is handled there
         double x = e.GetPosition(TitleText).X;
         return x >= -4 && x <= Math.Min(TitleText.ActualWidth + 8, TitleColumnWidth / 2);
     }
@@ -126,7 +137,7 @@ internal partial class NoteWindow
         e.Handled = true;
     }
 
-    void StarButton_Click(object sender, RoutedEventArgs e) => OpenMarkPicker();
+    void StarButton_Click(object sender, RoutedEventArgs e) => OpenMarkPicker(StarButton);
 
     static readonly Brush PickedBrush = Brush(0x2E, (0x1F, 0x2A, 0x5C));
     static readonly Brush HoverBrush = Brush(0x16, (0, 0, 0));
@@ -135,11 +146,11 @@ internal partial class NoteWindow
     /// The star's little menu: the star or one of the flowers marks the note as important (the one
     /// in use is ringed); ✕ takes the mark off.
     /// </summary>
-    void OpenMarkPicker()
+    void OpenMarkPicker(UIElement at)
     {
         var popup = new Popup
         {
-            PlacementTarget = StarButton, Placement = PlacementMode.Bottom, HorizontalOffset = 2,
+            PlacementTarget = at, Placement = PlacementMode.Bottom, HorizontalOffset = 2,
             StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade,
         };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5) };
@@ -218,6 +229,11 @@ internal partial class NoteWindow
         menu.Items.Add(Item("Lock editing", "Ctrl+L", ToggleLock, Note.IsLocked));
         menu.Items.Add(Item("Spell check", "", ToggleSpellCheck, SpellCheckWanted));
         menu.Items.Add(Item("Checklist item", "Ctrl+Enter", ToggleChecklistLine));
+        menu.Items.Add(Item(_recorder is null ? "Record voice" : "Stop recording", "Ctrl+Shift+R", ToggleRecording));
+        menu.Items.Add(Item("Add a video…", "", ChooseVideo));
+        menu.Items.Add(JoinMenu());
+        if (Grouped)
+            menu.Items.Add(Item("Take out of the tabs", "", () => _manager.DetachTab(Note, null)));
         menu.Items.Add(Item("Save as file…", "", SaveAsFile));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("New note", "Ctrl+N", () => _manager.CreateNote(near: this)));

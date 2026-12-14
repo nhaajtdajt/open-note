@@ -97,6 +97,26 @@ public sealed class PictureTests : IDisposable
         Assert.False(File.Exists(store.FullPath(unused)));
     }
 
+    [Theory]
+    [InlineData("mp4", "videos/", "![video](", "[video]")]
+    [InlineData("wav", "voice/", "![voice](", "[voice recording]")]
+    public void VideosAndRecordings_AreStoredReferencedAndCleanedUpLikePictures(string ext, string folder, string line, string shown)
+    {
+        var store = new ImageStore(_dir);
+        var kept = store.Save([1, 2, 3], ext);
+        var dropped = store.Save([1, 2, 3], ext);
+        Assert.StartsWith(folder, kept);
+        Assert.StartsWith(line, ImageStore.Line(kept));
+        Assert.Equal([kept], ImageStore.Referenced("x\r\n" + ImageStore.Line(kept)));
+        Assert.Equal(shown, new Note { Heading = "t", Text = ImageStore.Line(kept) }.Preview);
+        Assert.False(ImageStore.IsImageLine($"![image]({kept})", out _)); // the word must match the folder
+        Assert.Equal(1, store.DeleteUnreferenced([ImageStore.Line(kept)]));
+        Assert.True(File.Exists(store.FullPath(kept)));
+        Assert.False(File.Exists(store.FullPath(dropped)));
+        Assert.Throws<ArgumentException>(() => store.NewPath("exe"));
+        Assert.Null(store.FullPath(folder + "../notes.json"));
+    }
+
     static InlineUIContainer Picture(ImageStore store, string path) =>
         new(new PictureView { File = store.FullPath(path)! });
 

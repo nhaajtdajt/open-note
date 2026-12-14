@@ -10,27 +10,27 @@ namespace OpenNote.Core;
 public sealed class AppSettings
 {
     // Global shortcuts. Empty string disables one.
-    public string NewNoteHotkey { get; set; } = "Ctrl+Alt+N";
+    public string NewNoteHotkey { get; set; } = AppIdentity.HotkeyPrefix + "N";
 
     /// <summary>Show/hide: brings notes to the front, or hides them if you're already in a note.</summary>
-    public string ToggleAllHotkey { get; set; } = "Ctrl+Alt+H";
+    public string ToggleAllHotkey { get; set; } = AppIdentity.HotkeyPrefix + "H";
 
-    public string NotesListHotkey { get; set; } = "Ctrl+Alt+M";
+    public string NotesListHotkey { get; set; } = AppIdentity.HotkeyPrefix + "M";
 
     /// <summary>Show all notes, then pick the ones to keep on screen (the choice is saved).</summary>
-    public string PickNotesHotkey { get; set; } = "Ctrl+Alt+P";
+    public string PickNotesHotkey { get; set; } = AppIdentity.HotkeyPrefix + "P";
 
     /// <summary>Show only the saved selection; again to hide everything.</summary>
-    public string SavedNotesHotkey { get; set; } = "Ctrl+Alt+J";
+    public string SavedNotesHotkey { get; set; } = AppIdentity.HotkeyPrefix + "J";
 
     /// <summary>Opens the window for adding Gemini API keys.</summary>
-    public string ApiKeysHotkey { get; set; } = "Ctrl+Alt+K";
+    public string ApiKeysHotkey { get; set; } = AppIdentity.HotkeyPrefix + "K";
 
     /// <summary>Shows the short guide to Open Note and its shortcuts; again (or Esc) to close it.</summary>
-    public string HelpHotkey { get; set; } = "Ctrl+Alt+/";
+    public string HelpHotkey { get; set; } = AppIdentity.HotkeyPrefix + "/";
 
     /// <summary>Saves everything and quits Open Note completely (it no longer runs in the background).</summary>
-    public string QuitHotkey { get; set; } = "Ctrl+Alt+Q";
+    public string QuitHotkey { get; set; } = AppIdentity.HotkeyPrefix + "Q";
 
     /// <summary>
     /// Set once the app has turned on "Start with Windows" by itself on its first run, so it never
@@ -64,7 +64,7 @@ public sealed class AppSettings
     public bool FadeWhenInactive { get; set; }
 
     /// <summary>Turns <see cref="FadeWhenInactive"/> on or off.</summary>
-    public string FadeHotkey { get; set; } = "Ctrl+Alt+F";
+    public string FadeHotkey { get; set; } = AppIdentity.HotkeyPrefix + "F";
 
     /// <summary>
     /// On by default: AI agents on this PC may read the notes and add new ones with the

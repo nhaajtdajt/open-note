@@ -19,11 +19,11 @@ public static class NoteFile
     /// <summary>Bigger files are refused before reading (a note with ten large photos is far smaller).</summary>
     public const long MaxBytes = 200L * 1024 * 1024;
 
-    /// <summary>The note as plain text: the title, a blank line, then the text without formatting marks (a picture becomes "[image]").</summary>
+    /// <summary>The note as plain text: the title, a blank line, then the text without formatting marks (a picture becomes "[image]", a video "[video]"…).</summary>
     public static string ToText(Note note)
     {
         var lines = note.Text.Replace("\r\n", "\n").Split('\n')
-            .Select(line => ImageStore.IsImageLine(line, out _) ? Ui.T("[image]") : InlineMarkup.Strip(line));
+            .Select(line => ImageStore.IsImageLine(line, out var path) ? ImageStore.Placeholder(path) : InlineMarkup.Strip(line));
         var body = string.Join("\r\n", lines).Trim('\r', '\n');
         var title = note.Heading.Trim(); // titles are plain text: * and { are kept as typed
         return title.Length == 0 ? body + "\r\n" : title + "\r\n\r\n" + body + "\r\n";
@@ -95,7 +95,7 @@ public static class NoteFile
             {
                 continue;
             }
-            if (PictureType(picture) is not { } type)
+            if (TypeOf(picture, path) is not { } type)
                 continue;
             text = text.Replace(ImageStore.Line(path), ImageStore.Line(savePicture(picture, type)), StringComparison.Ordinal);
         }
@@ -146,6 +146,28 @@ public static class NoteFile
         }
     }
 
+    /// <summary>
+    /// The type to store a file from an .onote as: a picture's by its first bytes; a video or a
+    /// recording keeps its extension, but only when the bytes are that kind of file. Else null.
+    /// </summary>
+    static string? TypeOf(byte[] b, string path)
+    {
+        bool Has(int at, ReadOnlySpan<byte> magic) => b.AsSpan().Length >= at + magic.Length && b.AsSpan(at, magic.Length).SequenceEqual(magic);
+        if (ImageStore.IsVoice(path))
+            return Has(0, "RIFF"u8) && Has(8, "WAVE"u8) ? "wav" : null;
+        if (!ImageStore.IsVideo(path))
+            return PictureType(b);
+        var ext = Path.GetExtension(path)[1..];
+        bool fits = ext switch
+        {
+            "avi" => Has(0, "RIFF"u8) && Has(8, "AVI "u8),
+            "wmv" => Has(0, [0x30, 0x26, 0xB2, 0x75]),
+            "webm" or "mkv" => Has(0, [0x1A, 0x45, 0xDF, 0xA3]),
+            _ => Has(4, "ftyp"u8) || Has(4, "moov"u8) || Has(4, "mdat"u8) || Has(4, "wide"u8) || Has(4, "free"u8),
+        };
+        return fits ? ext : null;
+    }
+
     /// <summary>"png" or "jpg" from the first bytes, else null.</summary>
     static string? PictureType(byte[] b) =>
         b.Length > 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 ? "png"
@@ -179,6 +201,6 @@ public static class NoteFile
         public int Height { get; set; }
 
         /// <summary>Each picture the text refers to ("images/….png"), as base64.</summary>
-        public Dictionary<string, string?>? Pictures { get; set; } = [];
+        public Dictionary<string, string?> Pictures { get; set; } = [];
     }
 }

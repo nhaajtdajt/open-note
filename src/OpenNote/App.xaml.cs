@@ -165,7 +165,7 @@ public partial class App : Application
             // holding the single-instance lock, so every later launch would silently do nothing.
             LogError(ex);
             MessageBox.Show($"Open Note couldn't start:\n{ex.Message}\n\nYour notes are untouched in {_dataDirectory}.",
-                "Open Note", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppIdentity.Name, MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;
         }
@@ -274,7 +274,7 @@ public partial class App : Application
     {
         // A copy run on another data folder (--data, e.g. a portable or test copy) must not take
         // over the main copy's entries.
-        if (Packaging.IsPackaged || _customDataDirectory)
+        if (AppIdentity.IsLab || Packaging.IsPackaged || _customDataDirectory)
             return;
         try
         {
@@ -500,7 +500,7 @@ public partial class App : Application
     {
         if (_notes is { } notes && !notes.TrySave(out var reason)
             && MessageBox.Show(Ui.T("Open Note couldn't save your latest changes ({0}). Quit anyway? Those changes will be lost.", reason),
-                   "Open Note", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                   AppIdentity.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
         ExitApp();
     }

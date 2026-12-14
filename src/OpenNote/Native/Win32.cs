@@ -117,6 +117,12 @@ internal static class Win32
         SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
     }
 
+    [DllImport("user32.dll")]
+    static extern nint GetWindow(nint hwnd, uint command);
+
+    /// <summary>The next window down the stack, or 0.</summary>
+    public static nint WindowBelow(nint hwnd) => GetWindow(hwnd, 2);
+
     public static PixelRect? GetBounds(nint hwnd) =>
         GetWindowRect(hwnd, out var r) ? r.ToPixelRect() : null;
 

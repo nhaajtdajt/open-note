@@ -14,7 +14,7 @@ internal sealed class LanguagePickWindow : Window
     public LanguagePickWindow(Language suggested)
     {
         Chosen = suggested;
-        Title = "Open Note";
+        Title = AppIdentity.Name;
         Width = 360;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;

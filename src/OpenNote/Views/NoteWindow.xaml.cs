@@ -74,7 +74,19 @@ internal partial class NoteWindow : Window
             OnDragMoved();
         };
         PreviewMouseDown += (_, _) => StopMotion(); // grabbing a note that is still sliding stops it
-        Closed += (_, _) => EndMotion();
+        Closed += (_, _) =>
+        {
+            StopMedia();
+            EndMotion();
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible)
+                FinishRecording(keep: true); // never a microphone left on that nobody sees
+        };
+        Header.SizeChanged += (_, _) => UpdateTabs();
+        Editor.PreviewMouseLeftButtonUp += (_, _) => ReleaseAttachment();
+        Editor.MouseLeave += (_, _) => HoverAttachment(null, default);
         SizeChanged += (_, _) => SaveBounds();
         Activated += (_, _) =>
         {
@@ -183,6 +195,7 @@ internal partial class NoteWindow : Window
 
     public void CloseFromManager()
     {
+        FinishRecording(keep: true);
         _closingByManager = true;
         Close();
     }
@@ -216,6 +229,8 @@ internal partial class NoteWindow : Window
         Note.Text = text;
         UpdatePlaceholder();
         UpdateSpellCheck();
+        if (Grouped)
+            UpdateTabs(); // an untitled tab shows its first line
         _manager.NoteEdited(Note);
     }
 
@@ -270,6 +285,7 @@ internal partial class NoteWindow : Window
                 range.ApplyPropertyValue(TextElement.FontWeightProperty, span.Bold ? FontWeights.Bold : FontWeights.Normal);
                 range.ApplyPropertyValue(TextElement.FontStyleProperty, span.Italic ? FontStyles.Italic : FontStyles.Normal);
                 range.ApplyPropertyValue(TextElement.ForegroundProperty, TextColorBrush(span.Color));
+                range.ApplyPropertyValue(Inline.TextDecorationsProperty, span.Strike ? RichText.Struck : new TextDecorationCollection());
                 position = range.End;
             }
             RichText.FixTextColors(Editor.Document, Palette.IsDark(Note.Color));
@@ -314,6 +330,27 @@ internal partial class NoteWindow : Window
         SetTextColor(RichText.ColorOf(current) == _lastTextColor ? null : _lastTextColor);
     }
 
+    /// <summary>Ctrl+Shift+X: strikes through the selection (or what is typed next), or takes it off again.</summary>
+    void ToggleStrike()
+    {
+        if (Note.IsLocked)
+            return;
+        var selection = Editor.Selection;
+        bool on = !RichText.IsStruck(selection.GetPropertyValue(Inline.TextDecorationsProperty) as TextDecorationCollection);
+        Editor.BeginChange();
+        try
+        {
+            selection.ApplyPropertyValue(Inline.TextDecorationsProperty, on ? RichText.Struck : new TextDecorationCollection());
+            // A ticked item keeps the line it gets from its box.
+            for (var p = on ? null : selection.Start.Paragraph; p is not null; p = p == selection.End.Paragraph ? null : p.NextBlock as Paragraph)
+                RichText.MarkDoneItems(p);
+        }
+        finally
+        {
+            Editor.EndChange();
+        }
+    }
+
     // ---------- Appearance ----------
 
     /// <summary>
@@ -333,7 +370,7 @@ internal partial class NoteWindow : Window
         (byte R, byte G, byte B) white = (255, 255, 255), black = (0, 0, 0);
 
         Glass.Background = Brush(alpha, paper);
-        Header.Background = Brush((byte)(alpha * 0.55), strip);
+        ApplyHeader();
         Header.BorderBrush = Brush(dark ? (byte)0x22 : (byte)0x14, dark ? white : ink);
         Edge.BorderBrush = Brush(dark ? (byte)0x66 : (byte)0x2E, dark ? black : Palette.Mix(paper, black, 0.55));
 
@@ -385,6 +422,19 @@ internal partial class NoteWindow : Window
         Footer.FontFamily = family;
         Footer.FontSize = Math.Clamp(size * 0.86, 10.5, 14);
         Footer.Text = Note.CreatedUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        UpdateTabs();
+    }
+
+    /// <summary>The header's tint. Behind tabs it is a shade deeper, so the front tab stands out as part of the page.</summary>
+    void ApplyHeader()
+    {
+        double opacity = Math.Clamp(Note.Opacity, MinOpacity, 1) * 255;
+        var strip = Palette.Strip(Note.Color);
+        bool dark = Palette.IsDark(Note.Color);
+        Header.Background = Grouped
+            ? Brush((byte)(opacity * 0.9), Palette.Mix(strip, dark ? ((byte)0, (byte)0, (byte)0) : Palette.Ink(Note.Color), dark ? 0.3 : 0.1))
+            : Brush((byte)(opacity * 0.55), strip);
+        Header.BorderThickness = new Thickness(0, 0, 0, Grouped ? 0 : 1);
     }
 
     /// <summary>Ctrl+Shift+S: marks the note as important with its last mark (the star at first), or takes the mark off.</summary>
@@ -522,6 +572,8 @@ internal partial class NoteWindow : Window
         LockGlyph.Opacity = 0.55;
         Editor.IsReadOnly = Note.IsLocked;
         Editor.IsReadOnlyCaretVisible = false;
+
+        UpdateTabs();
 
         Shadow.BlurRadius = IsActive ? 20 : 12;
         Shadow.ShadowDepth = IsActive ? 5 : 3;
@@ -719,6 +771,12 @@ internal partial class NoteWindow : Window
             return;
         Activate();
         TitleEditor.Width = Math.Max(90, TitleColumnWidth / 2); // half the bar: the rest stays free to grab the note
+        TitleEditor.Margin = new Thickness(0, 5, 0, 5);
+        if (Grouped && ActiveTab is FrameworkElement tab) // over its tab
+        {
+            TitleEditor.Width = tab.ActualWidth;
+            TitleEditor.Margin = new Thickness(Math.Max(0, tab.TranslatePoint(default, TabScroll).X), 6, 0, 3);
+        }
         TitleEditor.Text = Note.Heading;
         TitleText.Visibility = Visibility.Hidden;
         TitleEditor.Visibility = Visibility.Visible;
@@ -732,12 +790,19 @@ internal partial class NoteWindow : Window
     /// <summary>Keeps a title still being typed (before the note is closed or archived).</summary>
     public void CommitTitleEdit() => EndTitleEdit(commit: true);
 
+    /// <summary>Keeps what is still being entered: a title, a running recording.</summary>
+    public void FinishInput()
+    {
+        CommitTitleEdit();
+        FinishRecording(keep: true);
+    }
+
     void EndTitleEdit(bool commit)
     {
         if (TitleEditor.Visibility != Visibility.Visible)
             return;
         TitleEditor.Visibility = Visibility.Collapsed;
-        TitleText.Visibility = Visibility.Visible;
+        TitleText.Visibility = Grouped ? Visibility.Collapsed : Visibility.Visible;
         var heading = TitleEditor.Text.Trim();
         if (commit && heading != Note.Heading)
         {
@@ -865,10 +930,20 @@ internal partial class NoteWindow : Window
     void Editor_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         // Pictures: click selects (then Delete/Backspace/Ctrl+C work on it), double-click opens.
+        // Play buttons and timelines take their clicks first.
         if (PictureUnderMouse(e) is { } picture)
         {
-            if (e.ClickCount >= 2 && picture.Child is PictureView view)
+            var view = (AttachmentView)picture.Child;
+            if (view.Press(e.GetPosition(view)))
+            {
+                _pressed = view;
+                Mouse.Capture(Editor);
+            }
+            else if (e.ClickCount >= 2 && view is not VoiceView)
+            {
+                view.Stop();
                 OpenPicture(view.File);
+            }
             else
             {
                 Editor.Focus();
@@ -889,11 +964,37 @@ internal partial class NoteWindow : Window
     void Editor_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         // Cheap looks at the saved text first: most notes have no pictures, many have no boxes.
+        if (_pressed is { } held)
+        {
+            held.Drag(e.GetPosition(held));
+            e.Handled = true; // the timeline is being dragged, not text selected
+            return;
+        }
         var text = Note.Text;
-        bool overPicture = text.Contains("![image](", StringComparison.Ordinal) && PictureUnderMouse(e) is not null;
+        var view = text.Contains("![", StringComparison.Ordinal) ? PictureUnderMouse(e)?.Child as AttachmentView : null;
+        HoverAttachment(view, view is null ? default : e.GetPosition(view));
+        bool overPicture = view is not null;
         bool overBox = !Note.IsLocked && text.AsSpan().IndexOfAny(Checklist.Open, Checklist.Done) >= 0 && BoxUnderMouse(e) is not null;
         Editor.Cursor = overPicture || overBox ? Cursors.Hand : null;
-        Editor.ToolTip = overPicture ? Ui.T("Click to select, double-click to open") : null;
+        Editor.ToolTip = view is PictureView ? Ui.T("Click to select, double-click to open") : null;
+    }
+
+    AttachmentView? _pressed, _hovered;
+
+    void ReleaseAttachment()
+    {
+        if (_pressed is null)
+            return;
+        _pressed = null;
+        Editor.ReleaseMouseCapture();
+    }
+
+    void HoverAttachment(AttachmentView? view, Point at)
+    {
+        if (_hovered != view)
+            _hovered?.Hover(null);
+        _hovered = view;
+        view?.Hover(at);
     }
 
     void Editor_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -926,13 +1027,15 @@ internal partial class NoteWindow : Window
             e.Handled = HandleCtrlShortcut(key);
         else if (mods == (ModifierKeys.Control | ModifierKeys.Shift))
         {
-            if (key == Key.S)
+            e.Handled = true;
+            switch (key)
             {
-                ToggleStar();
-                e.Handled = true;
+                case Key.S: ToggleStar(); break;
+                case Key.X: ToggleStrike(); break;
+                case Key.R: ToggleRecording(); break;
+                case Key.Tab: NextTab(-1); break;
+                default: e.Handled = BlocksRichShortcut(key); break;
             }
-            else
-                e.Handled = BlocksRichShortcut(key);
         }
         else if (mods == ModifierKeys.None && key == Key.F2)
         {
@@ -957,6 +1060,7 @@ internal partial class NoteWindow : Window
             case Key.G: StartAiCheck(); break;
             case Key.R: ReadAloud(); break;
             case Key.Enter: ToggleChecklistLine(); break;
+            case Key.Tab: return NextTab(1);
             case Key.H: ToggleTextColor(); break;
             case Key.OemOpenBrackets: SetOpacity(Note.Opacity - 0.1); break;
             case Key.OemCloseBrackets: SetOpacity(Note.Opacity + 0.1); break;

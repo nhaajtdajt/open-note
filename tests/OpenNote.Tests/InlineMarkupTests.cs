@@ -27,6 +27,30 @@ public class InlineMarkupTests
         Assert.All(InlineMarkup.Parse(text), s => Assert.False(s.Bold || s.Italic));
     }
 
+    static StyledSpan S(string t, bool b = false, bool i = false, string? c = null) => new(t, b, i, c, true);
+
+    [Fact]
+    public void Strikethrough_WrapsBoldItalicAndColors()
+    {
+        Assert.Equal([P("a "), S("gone"), P(" b")], InlineMarkup.Parse("a {s}gone{/s} b"));
+        Assert.Equal([S("x "), S("bold", b: true), S(" "), S("red", c: "red"), P("!")], InlineMarkup.Parse("{s}x **bold** {red}red{/}{/s}!"));
+        Assert.Equal("a gone b", InlineMarkup.Strip("a {s}gone{/s} b"));
+        Assert.Equal([P("{s}open")], InlineMarkup.Parse("{s}open")); // nothing closes it: text
+    }
+
+    [Theory]
+    [InlineData("{s}typed by hand{/s}")]
+    [InlineData(@"ends in a backslash \")]
+    [InlineData("a * b {/s} {red}")]
+    public void Strikethrough_RoundTripsAnyText(string text)
+    {
+        StyledSpan[] spans = [P("before " + text), S(text), S(text, b: true, c: "blue"), P(text), new(text, false, false, "red")];
+        // Emphasis keeps its outer spaces outside the markers, so compare what is shown and how.
+        var back = InlineMarkup.Parse(InlineMarkup.Write(spans));
+        Assert.Equal(string.Concat(spans.Select(x => x.Text)), string.Concat(back.Select(x => x.Text)));
+        Assert.Equal(string.Concat(spans.Where(x => x.Strike).Select(x => x.Text)), string.Concat(back.Where(x => x.Strike).Select(x => x.Text)));
+    }
+
     [Fact]
     public void ManyUnclosedColorTags_ParseQuicklyAsPlainText()
     {
@@ -39,6 +63,9 @@ public class InlineMarkupTests
         Assert.All(spans, s => Assert.Null(s.Color));
         // A closed tag later on still colors as before.
         Assert.Equal([P("a "), new StyledSpan("b", false, false, "red")], InlineMarkup.Parse("a {red}b{/}"));
+        watch.Restart();
+        Assert.Single(InlineMarkup.Parse(string.Concat(Enumerable.Repeat("{s}", 100_000))));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
     }
 
     [Fact]

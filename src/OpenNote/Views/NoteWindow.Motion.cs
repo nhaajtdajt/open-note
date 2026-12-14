@@ -37,7 +37,7 @@ internal partial class NoteWindow
     PixelRect _dragOrigin;
     long _dragStartMs, _fadeVersion;
     DispatcherTimer? _pump;
-    bool _dragging, _vanishing, _binHot, _flying, _swallowing;
+    bool _carrying, _dragging, _vanishing, _binHot, _flying, _swallowing;
 
     // Flight and swallow state
     Flight _flight;
@@ -55,15 +55,18 @@ internal partial class NoteWindow
     void BeginDrag()
     {
         StopMotion();
-        if (!EffectsOn || Win32.GetBounds(_hwnd) is not { } b)
+        if (Win32.GetBounds(_hwnd) is not { } b)
+            return;
+        _dragOrigin = b;
+        _dragFrom = Win32.CursorPosition();
+        _carrying = true; // it can be dropped into another note, also with the effects off
+        StartPump();
+        if (!EffectsOn)
             return;
         _dragging = true;
-        _dragOrigin = b;
         _areas = Displays.WorkAreas();
-        _dragFrom = Win32.CursorPosition();
         _dragStartMs = Clock.ElapsedMilliseconds;
         _shake = new ShakeDetector(90 * PixelsPerDip);
-        StartPump();
         _trail.Clear();
         _trail.Add(new MotionSample(b.X, b.Y, _dragStartMs));
     }
@@ -71,19 +74,17 @@ internal partial class NoteWindow
     /// <summary>
     /// While the header is held, Windows runs its own move loop, and it only lets WPF update
     /// animations when something wakes it up. A held-still note would freeze the bin's lid and the
-    /// fade half way, so a no-op tick keeps the loop (and the animations) moving.
+    /// fade half way, so a tick keeps the loop (and the animations) moving, and watches for a note to drop this one on.
     /// </summary>
     void StartPump()
     {
         _pump ??= new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(16) };
-        _pump.Tick -= Nothing;
-        _pump.Tick += Nothing;
+        _pump.Tick -= OnPump;
+        _pump.Tick += OnPump;
         _pump.Start();
     }
 
-    static void Nothing(object? sender, EventArgs e)
-    {
-    }
+    void OnPump(object? sender, EventArgs e) => TrackDrop();
 
     /// <summary>Runs on every move while the header is held (DragMove is busy underneath).</summary>
     void OnDragMoved()
@@ -95,17 +96,28 @@ internal partial class NoteWindow
         while (_trail.Count > 2 && now - _trail[0].Ms > 250)
             _trail.RemoveAt(0);
 
-        TrackShake(b, now);
+        if (!_dropHot)
+            TrackShake(b, now);
         TrackBin(now);
     }
 
     /// <summary>The header was let go. <paramref name="moved"/>: the note actually changed place.</summary>
     void EndDrag(bool moved)
     {
+        _pump?.Stop();
+        _carrying = false;
+        if (_dropHot && _dropOn is { } into && into.TakesDropAt(Win32.CursorPosition()))
+        {
+            _dragging = _vanishing = false;
+            _shake = null;
+            CloseBin();
+            Absorb(into);
+            return;
+        }
+        ClearDrop();
         if (!_dragging)
             return;
         _dragging = false;
-        _pump?.Stop();
         _shake = null;
         if (!_vanishing && Opacity < 1)
             FadeTo(1, 160);
@@ -141,7 +153,8 @@ internal partial class NoteWindow
     void EndMotion()
     {
         CompositionTarget.Rendering -= OnFrame;
-        _flying = _swallowing = _dragging = false;
+        CompositionTarget.Rendering -= AbsorbFrame;
+        _flying = _swallowing = _dragging = _carrying = false;
         _pump?.Stop();
         CloseBin();
     }
@@ -370,9 +383,13 @@ internal partial class NoteWindow
         }
 
         // Archive it, and remember where it was before this drag, so restoring it from the list puts it back there.
+        // Notes sharing this window go in with it, and come back as its tabs when restored.
         var note = Note;
-        _manager.ArchiveNote(note);
-        (note.X, note.Y) = (_dragOrigin.X, _dragOrigin.Y);
+        foreach (var tab in _manager.Tabs(note).OrderBy(n => n == note))
+        {
+            _manager.ArchiveNote(tab);
+            (tab.X, tab.Y, tab.Width, tab.Height) = (_dragOrigin.X, _dragOrigin.Y, _dragOrigin.Width, _dragOrigin.Height);
+        }
         _manager.NoteMoved();
     }
 }

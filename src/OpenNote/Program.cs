@@ -42,9 +42,9 @@ internal static class Program
     internal static string DefaultDataDirectory()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var current = Path.Combine(local, "OpenNote");
+        var current = Path.Combine(local, AppIdentity.Folder);
         var legacy = Path.Combine(local, "DeskNotes");
-        if (!Directory.Exists(current) && Directory.Exists(legacy))
+        if (!AppIdentity.IsLab && !Directory.Exists(current) && Directory.Exists(legacy))
         {
             // A DeskNotes still running would recreate its folder on its next save, stranding
             // those edits: ask it to save and quit first.

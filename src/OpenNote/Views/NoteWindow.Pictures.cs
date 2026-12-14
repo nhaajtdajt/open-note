@@ -23,18 +23,16 @@ internal partial class NoteWindow
     /// </summary>
     bool TryInsertPictures(IDataObject data, TextPointer? dropAt)
     {
-        var files = (data.GetData(DataFormats.FileDrop) as string[] ?? [])
-            .Where(f => PictureExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()) && File.Exists(f))
-            .ToList();
+        var files = (data.GetData(DataFormats.FileDrop) as string[] ?? []).Where(f => IsAttachable(f) && File.Exists(f)).ToList();
+        if (files.Count > 0)
+        {
+            InsertFiles(files, dropAt);
+            return true;
+        }
         var saved = new List<string>();
         try
         {
-            if (files.Count > 0)
-            {
-                foreach (var file in files)
-                    saved.Add(SavePictureFile(_manager.Images, file));
-            }
-            else if (data.GetData(DataFormats.UnicodeText) is string text && text.Trim().Length > 0)
+            if (data.GetData(DataFormats.UnicodeText) is string text && text.Trim().Length > 0)
                 return false;
             else if (data.GetDataPresent("PNG") && data.GetData("PNG") is MemoryStream png)
                 saved.Add(_manager.Images.Save(png.ToArray(), "png")); // keeps transparency, unlike the bitmap format
@@ -122,7 +120,7 @@ internal partial class NoteWindow
             return;
 
         var next = Editor.CaretPosition.GetAdjacentElement(backward ? LogicalDirection.Backward : LogicalDirection.Forward);
-        if (next is InlineUIContainer { Child: PictureView } picture)
+        if (next is InlineUIContainer { Child: AttachmentView } picture)
         {
             RichText.RemovePictures(Editor, picture.ElementStart, picture.ElementEnd, picture);
             e.Handled = true;
@@ -166,7 +164,8 @@ internal partial class NoteWindow
     InlineUIContainer CreatePicture(string relativePath)
     {
         // A picture whose file is missing still keeps its line (PictureView shows "[picture not found]").
-        var picture = new PictureView { FitWidth = TextAreaWidth() };
+        AttachmentView picture = ImageStore.IsVideo(relativePath) ? new VideoView() : ImageStore.IsVoice(relativePath) ? new VoiceView() : new PictureView();
+        picture.FitWidth = TextAreaWidth();
         picture.File = _manager.Images.FullPath(relativePath) ?? "";
         return new InlineUIContainer(picture) { BaselineAlignment = BaselineAlignment.Bottom };
     }
@@ -182,7 +181,7 @@ internal partial class NoteWindow
         double width = TextAreaWidth();
         foreach (var container in RichText.Pictures(Editor.Document))
         {
-            if (container.Child is PictureView picture)
+            if (container.Child is AttachmentView picture)
                 picture.FitWidth = width;
         }
     }
@@ -220,7 +219,7 @@ internal partial class NoteWindow
         bool any = false;
         foreach (var container in RichText.Pictures(Editor.Document))
         {
-            if (container.Child is not PictureView picture)
+            if (container.Child is not AttachmentView picture)
                 continue;
             picture.IsSelected = !selection.IsEmpty
                 && selection.Start.CompareTo(container.ElementEnd) < 0 && selection.End.CompareTo(container.ElementStart) > 0;
@@ -238,13 +237,13 @@ internal partial class NoteWindow
         var selection = Editor.Selection;
         var files = RichText.Pictures(Editor.Document)
             .Where(b => selection.Start.CompareTo(b.ElementEnd) < 0 && selection.End.CompareTo(b.ElementStart) > 0)
-            .Select(b => ((PictureView)b.Child).File)
+            .Select(b => ((AttachmentView)b.Child).File)
             .Where(File.Exists)
             .ToArray();
         if (files.Length == 0)
             return;
         e.DataObject.SetData(DataFormats.FileDrop, files);
-        if (files.Length == 1 && selection.Text.Trim().Length == 0)
+        if (files.Length == 1 && selection.Text.Trim().Length == 0 && PictureExtensions.Contains(Path.GetExtension(files[0])))
         {
             try
             {
@@ -272,7 +271,7 @@ internal partial class NoteWindow
     void Editor_PreviewDragOver(object sender, DragEventArgs e)
     {
         if (!Note.IsLocked && (e.Data.GetData(DataFormats.FileDrop) as string[] ?? [])
-                .Any(f => PictureExtensions.Contains(Path.GetExtension(f).ToLowerInvariant())))
+                .Any(IsAttachable))
         {
             e.Effects = DragDropEffects.Copy;
             e.Handled = true;

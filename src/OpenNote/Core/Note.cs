@@ -87,7 +87,7 @@ public sealed class Note
 
     IEnumerable<string> Lines() =>
         Text.Split('\n')
-            .Select(l => ImageStore.IsImageLine(l, out _) ? Ui.T("[image]") : InlineMarkup.Strip(l).Trim())
+            .Select(l => ImageStore.IsImageLine(l, out var path) ? ImageStore.Placeholder(path) : InlineMarkup.Strip(l).Trim())
             .Where(l => l.Length > 0);
 }
 
@@ -101,4 +101,7 @@ public sealed class StoreData
     /// shortcut. Replaced whenever the selection is picked again.
     /// </summary>
     public List<Guid> FocusSet { get; set; } = [];
+
+    /// <summary>Notes kept together as the tabs of one window (see <see cref="NoteTabs"/>).</summary>
+    public List<NoteGroup> Groups { get; set; } = [];
 }

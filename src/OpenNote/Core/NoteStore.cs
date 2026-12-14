@@ -133,6 +133,7 @@ public sealed class NoteStore(string directory)
                     n.Font = NoteFont.Hand; // notes from before fonts were selectable
                 n.Handwriting = null;
             }
+            NoteTabs.Clean(data);
             return true;
         }
         catch (JsonException)

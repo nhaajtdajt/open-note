@@ -112,8 +112,9 @@ public static class AgentCommands
         sb.AppendLine("How note text works:");
         sb.AppendLine("  - Plain text, one line per item. \"☐ \" (U+2610 and a space) starts a task the user can tick; \"• \" (U+2022) a bullet.");
         sb.AppendLine("    Markdown \"- [ ] \", \"- [x] \" and \"- \" lines are turned into these for you.");
-        sb.AppendLine("  - **bold**, *italic*, and colored text: {red}…{/} (also {orange}, {green}, {blue}, {purple}).");
+        sb.AppendLine("  - **bold**, *italic*, and colored text: {red}…{/} (also {orange}, {green}, {blue}, {purple}), {s}struck through{/s}.");
         sb.AppendLine("  - Pictures: --image adds a picture file (png, jpg, gif, bmp, tif, webp) on its own line at the end.");
+        sb.AppendLine("  - A \"![video](…)\" or \"![voice](…)\" line is a video or a voice recording (WAV) the user put there; you can't add those.");
         sb.AppendLine("  - Notes are small windows on the desktop: keep them short. Several short notes beat one long one.");
         sb.AppendLine($"  - --color: {string.Join(", ", Palette.Colors.Select(c => c.Name))} (default: the user's usual color).");
         sb.AppendLine("  - Output is UTF-8. In Windows PowerShell 5.1, if letters look wrong, first run:");

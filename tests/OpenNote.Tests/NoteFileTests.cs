@@ -93,6 +93,22 @@ public sealed class NoteFileTests
     }
 
     [Fact]
+    public void Onote_KeepsVideosAndRecordings_ButNotOtherFilesNamedLikeThem()
+    {
+        const string voice = "voice/0123456789abcdef0123456789abcdef.wav", video = "videos/0123456789abcdef0123456789abcdef.mp4", fake = "videos/fedcba9876543210fedcba9876543210.mp4";
+        byte[] wav = [.. "RIFF"u8, 0, 0, 0, 0, .. "WAVE"u8], mp4 = [0, 0, 0, 24, .. "ftypisom"u8];
+        var note = new Note { Text = string.Join("\r\n", new[] { voice, video, fake }.Select(ImageStore.Line)) };
+        var file = NoteFile.ToOnote(note, p => p == voice ? wav : p == video ? mp4 : "MZ program"u8.ToArray());
+        var saved = new List<string>();
+        NoteFile.FromOnote(file, (_, type) =>
+        {
+            saved.Add(type);
+            return $"{(type == "wav" ? "voice" : "videos")}/{saved.Count:D32}.{type}";
+        });
+        Assert.Equal(["wav", "mp4"], saved);
+    }
+
+    [Fact]
     public void Onote_MissingPictureIsLeftOut()
     {
         var note = new Note { Text = ImageStore.Line(PngPath) };
