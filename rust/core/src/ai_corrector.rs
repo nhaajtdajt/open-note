@@ -250,6 +250,9 @@ fn build_request(provider: &AiProvider, model: &str, key: &str, instructions: &s
                 }
             });
         });
+        if key.contains(',') || key.matches('"').count() % 2 == 1 {
+            return None; // .NET would take it for more than one value
+        }
         return Some(HttpRequest {
             method: "POST",
             url: format!("{}/chat/completions", provider.base_url.trim_end_matches('/')),

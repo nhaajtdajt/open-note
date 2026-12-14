@@ -4,7 +4,7 @@
 
 mod agent_commands;
 mod ai_context;
-mod ai_corrector;
+pub mod ai_corrector;
 mod app_identity;
 mod app_settings;
 pub mod checklist;

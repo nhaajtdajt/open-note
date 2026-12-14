@@ -50,13 +50,15 @@ pub struct Reader<'a> {
     /// Comments and trailing commas are allowed.
     lenient: bool,
     path: Vec<Step>,
+    /// Where a comment ended with a lone \r, which .NET counts as a new line there (and nowhere else).
+    comment_returns: Vec<usize>,
     /// Properties of the current object that were null where C# has a string (see `String::read_property`).
     nulls: Vec<&'static str>,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8], lenient: bool) -> Self {
-        Reader { bytes, at: 0, token: Token::None, raw: &[], open: vec![], lenient, path: vec![], nulls: vec![] }
+        Reader { bytes, at: 0, token: Token::None, raw: &[], open: vec![], lenient, path: vec![], comment_returns: vec![], nulls: vec![] }
     }
 
     /// The error, with where it is: the path to the value and the line and byte of `at`.
@@ -64,9 +66,9 @@ impl<'a> Reader<'a> {
         const QUOTED: [char; 18] = [
             '.', ' ', '\'', '/', '"', '[', ']', '(', ')', '\t', '\n', '\r', '\u{c}', '\u{8}', '\\', '\u{85}', '\u{2028}', '\u{2029}',
         ];
-        let before = &self.bytes[..at];
-        let line = before.iter().filter(|&&b| b == b'\n').count();
-        let byte = at - before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let line_ends = (0..at).filter(|i| self.bytes[*i] == b'\n' || self.comment_returns.contains(i));
+        let (line, start) = line_ends.fold((0, 0), |(line, _), end| (line + 1, end + 1));
+        let byte = at - start;
         let path: String = self
             .path
             .iter()
@@ -114,6 +116,9 @@ impl<'a> Reader<'a> {
                         return self.fail(self.at, "Found invalid line or paragraph separator character while reading a comment.");
                     }
                     self.at += 1 + len;
+                    if rest[len..].starts_with(b"\r") && !rest[len..].starts_with(b"\r\n") {
+                        self.comment_returns.push(self.at);
+                    }
                 }
                 Some(b'*') => match rest[1..].windows(2).position(|w| w == b"*/") {
                     Some(len) => self.at += len + 4,
@@ -156,11 +161,15 @@ impl<'a> Reader<'a> {
     }
 
     fn after_comma(&mut self) -> Result<Token> {
+        const NOTHING_LEFT: &str = "Expected start of a property name or value, but instead reached end of data.";
+        if self.at + 1 == self.bytes.len() {
+            return self.fail(self.at, NOTHING_LEFT);
+        }
         self.at += 1;
         self.skip_space_and_comments()?;
         let in_object = self.open.last() == Some(&true);
         match self.peek() {
-            None => self.fail(self.at, "Expected start of a property name or value, but instead reached end of data."),
+            None => self.fail(self.at, NOTHING_LEFT),
             Some(c @ (b'}' | b']')) if in_object == (c == b'}') => {
                 if self.lenient {
                     return self.close(c);
@@ -527,7 +536,7 @@ impl Writer {
 }
 
 /// `double.ToString()` in the invariant culture: 0.9, 14, 1E-05, 1E+17.
-fn double_to_string(value: f64) -> String {
+pub fn double_to_string(value: f64) -> String {
     let scientific = format!("{value:e}"); // the shortest digits that read back the same, as in .NET
     match scientific.split_once('e').and_then(|(digits, e)| Some((digits, e.parse::<i32>().ok()?))) {
         Some((digits, e)) if !(-4..=16).contains(&e) => format!("{digits}E{}{:02}", if e < 0 { '-' } else { '+' }, e.abs()),
@@ -766,7 +775,7 @@ pub(crate) use json_object;
 pub enum Node {
     Null,
     Bool(bool),
-    Number,
+    Number(f64),
     /// None: not valid Unicode, which only fails when it is asked for.
     Str(Option<String>),
     Array(Vec<Node>),
@@ -786,7 +795,7 @@ impl Node {
         Ok(match r.token {
             Token::True => Node::Bool(true),
             Token::False => Node::Bool(false),
-            Token::Num => Node::Number,
+            Token::Num => Node::Number(r.parse_number().unwrap_or(f64::NAN)),
             Token::Str => Node::Str(r.text()),
             Token::StartArray => {
                 let mut items = vec![];

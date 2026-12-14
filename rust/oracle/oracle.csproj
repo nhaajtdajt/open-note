@@ -12,7 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="*.cs" />
+    <Compile Include="*.cs;unit\Facade.cs" />
     <!-- As in the app: comparing and lowering text is Windows' own work. -->
     <RuntimeHostConfigurationOption Include="System.Globalization.UseNls" Value="true" />
     <ProjectReference Include="..\..\src\OpenNote\OpenNote.csproj" />

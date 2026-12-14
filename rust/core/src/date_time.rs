@@ -66,8 +66,7 @@ impl DateTime {
         if self.kind == DateTimeKind::Local {
             return *self;
         }
-        let local = to_system_time(self.ticks).and_then(|utc| sys::utc_to_local(&utc)).map_or(self.ticks, |l| from_system_time(&l, self.ticks));
-        DateTime { ticks: local.clamp(0, MAX), kind: DateTimeKind::Local }
+        DateTime { ticks: (self.ticks + shift(self.ticks, sys::utc_to_local)).clamp(0, MAX), kind: DateTimeKind::Local }
     }
 
     /// "yyyy-MM-dd HH:mm".
@@ -87,8 +86,7 @@ impl DateTime {
         match self.kind {
             DateTimeKind::Utc => s.push('Z'),
             DateTimeKind::Local => {
-                let utc = to_system_time(self.ticks).and_then(|l| sys::local_to_utc(&l)).map_or(self.ticks, |u| from_system_time(&u, self.ticks));
-                let minutes = (self.ticks - utc) / (60 * SECOND);
+                let minutes = -shift(self.ticks, sys::local_to_utc) / (60 * SECOND);
                 s += &format!("{}{:02}:{:02}", if minutes < 0 { '-' } else { '+' }, minutes.abs() / 60, minutes.abs() % 60);
             }
             DateTimeKind::Unspecified => {}
@@ -167,9 +165,12 @@ impl DateTime {
     }
 }
 
-fn to_system_time(ticks: i64) -> Option<SystemTime> {
-    let p = DateTime { ticks, kind: DateTimeKind::Utc }.parts();
-    (p.year >= 1601).then(|| SystemTime {
+/// What Windows' conversion adds to a time, in ticks.
+fn shift(ticks: i64, convert: fn(&SystemTime) -> Option<SystemTime>) -> i64 {
+    const YEAR_1601: i64 = 584_388 * DAY; // Windows knows no earlier time: those get the same shift
+    let time = DateTime { ticks: ticks.max(YEAR_1601 + DAY) / SECOND * SECOND, kind: DateTimeKind::Utc };
+    let p = time.parts();
+    let converted = convert(&SystemTime {
         year: p.year as u16,
         month: p.month as u16,
         day: p.day as u16,
@@ -177,11 +178,7 @@ fn to_system_time(ticks: i64) -> Option<SystemTime> {
         minute: p.minute as u16,
         second: p.second as u16,
         ..Default::default()
-    })
-}
-
-/// Back to ticks, with the fraction of a second Windows' struct can't hold taken from `source`.
-fn from_system_time(t: &SystemTime, source: i64) -> i64 {
-    let text = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second);
-    DateTime::parse_iso(&text).map_or(source, |d| d.ticks + source % SECOND)
+    });
+    let text = converted.map(|c| format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", c.year, c.month, c.day, c.hour, c.minute, c.second));
+    text.and_then(|t| DateTime::parse_iso(&t)).map_or(0, |c| c.ticks - time.ticks)
 }

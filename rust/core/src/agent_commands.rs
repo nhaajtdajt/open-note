@@ -431,6 +431,9 @@ fn file_name(path: &Path) -> String {
 /// `Path.GetFullPath(name, cwd)`.
 fn full_path(name: &str, cwd: &str) -> Result<PathBuf, Stop> {
     let base = if cwd.is_empty() { std::env::current_dir().unwrap_or_default() } else { cwd.into() };
+    if name.is_empty() {
+        return Ok(base);
+    }
     let mut path = Path::new(name);
     let mut on_drive = PathBuf::new();
     let mut parts = path.components();
