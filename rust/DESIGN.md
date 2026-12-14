@@ -14,29 +14,33 @@ The C# app in `../src/OpenNote` (branch `lab/3.0`) is the **specification**: sam
 
 ## Workspace
 
+Four crates, so several people can work at once without breaking each other's build:
+
 ```
 rust/
-  core/   opennote-core   port of src/OpenNote/Core/*: no Windows calls except where the C# Core has them
-  app/    the app
-    src/main.rs           = Program.cs (bin OpenNote.exe, windows subsystem)
+  core/      opennote-core      port of src/OpenNote/Core/*: no windows, no user interface
+  platform/  opennote-platform  everything Windows that isn't user interface (= Native/ and most of Services/):
+                                displays, win32 helpers, hotkeys, tray icon, startup entry, Start menu shortcut, packaging,
+                                memory, speech, voice_recorder, media_player, shell_media, spelling, ai_http, agent pipe (server
+                                and client), clipboard, dialogs, single_instance. Plain functions and types; callbacks are closures.
+  ui/        opennote-ui        the toolkit: gfx/ (Direct2D, DirectWrite, WIC, layered windows), events, the scheduler,
+                                popup menus, tooltips, widgets, and editor/ (the rich text editor). Knows nothing about notes' files.
+  app/       opennote-app       the app itself
+    src/main.rs             = Program.cs (bin OpenNote.exe, windows subsystem)
     src/bin/opennote-ai.rs  the console command (bin opennote-ai.exe): only the pipe client, no UI code
-    src/app.rs            = App.xaml.cs: the App struct, startup, shutdown, the message loop
-    src/gfx/              Direct2D, DirectWrite, WIC; software rendering into layered windows
-    src/ui/               windows, events, timers, animations, popup menus, tooltips, small widgets
-    src/editor/           the rich text editor (document, undo, layout, input, clipboard, spelling)
-    src/views/            one file (or folder) per C# view
-    src/services/         note_manager, agent_server, hotkeys, tray, startup, speech, ai_http
-    src/platform/         = Native/: win32, displays, voice_recorder, shell_media, video, memory, packaging, dialogs
-    build.rs              icon, manifest (per-monitor v2 DPI, common controls v6) and version through msys `windres`
-  tools/  shots.ps1, mkdata.py and the comparison scripts
-  oracle/ the C# program that records the original's answers, and the replay (see Checking)
+    src/app.rs              = App.xaml.cs: the App struct, startup, shutdown
+    src/note_manager.rs     = Services/NoteManager.cs
+    src/views/              one file (or folder) per C# view
+    build.rs                icon, manifest (per-monitor v2 DPI, common controls v6) and version through msys `windres`
+  tools/     shots.ps1, mkdata.py and the comparison scripts
+  oracle/    the C# program that records the original's answers, and the replay (see Checking)
 ```
 
 Assets are the C# app's own files, embedded with `include_bytes!("../../../src/OpenNote/Assets/…")`.
 
 ## State and events
 
-One UI thread. All state lives in one `App` struct reached through a thread-local.
+One UI thread. All state lives in one `App` struct reached through a thread-local. `opennote-ui` is generic over it (`ui::run::<A: Application>(app)`): the toolkit owns the window procedures, the queue and the scheduler, the app supplies `fn event(&mut self, win: WinId, e: Event) -> bool` and `fn paint(&mut self, win: WinId, c: &mut Canvas)`.
 
 - Every window procedure turns messages into `Event`s and calls `App::dispatch(win, event)`. Win32 calls back into window procedures synchronously (SetWindowPos → WM_WINDOWPOSCHANGED…). If `App` is already borrowed, the event goes into a queue that is emptied as soon as the outer handler returns. Messages that need an answer at once (WM_NCHITTEST, WM_GETMINMAXINFO, WM_NCCALCSIZE) are answered from small per-window cells that need no `App`.
 - Nothing that runs its own message loop may be called while `App` is borrowed: file dialogs, message boxes, the shell. Use `app.later(|app| …)` / `ui::dialogs::*` which run after the handler has returned and take the result in a closure.
@@ -50,7 +54,7 @@ Input: `ui::input::cursor()` is the only way to ask where the mouse is outside a
 ## Drawing
 
 - Notes, the how-to card, the bin, popups and tooltips are layered windows: a 32-bit premultiplied DIB, drawn by a software Direct2D DC render target, shown with UpdateLayeredWindow (its constant alpha is WPF's `Window.Opacity`). The notes list, AI keys and language windows are ordinary framed windows drawn the same way and blitted in WM_PAINT.
-- No Direct3D device, no DirectComposition, no WebView: that is where memory goes. Release big bitmaps of hidden windows. `platform::memory::trim` does what `Native/Memory.cs` does.
+- No Direct3D device, no DirectComposition, no WebView: that is where memory goes. Release big bitmaps of hidden windows. `opennote_platform::memory::trim` does what `Native/Memory.cs` does.
 - Units are DIPs with a per-window scale; per-monitor DPI v2. Layout rounds to whole pixels like WPF's UseLayoutRounding.
 - Text is DirectWrite with grayscale antialiasing and the same font lists as the C# (`Consolas, Cascadia Mono, Segoe UI Symbol` …) through a custom font fallback, so ☐ ☑ use Segoe UI Symbol outlines. No color emoji.
 - Shadows (WPF DropShadowEffect) are a blurred rounded rectangle kept as a nine-slice bitmap per radius.
