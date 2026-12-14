@@ -788,7 +788,7 @@ impl WinId {
     }
 
     pub fn exists(self) -> bool {
-        self == WinId::NONE || self.get().is_some()
+        self.get().is_some()
     }
 
     /// Device pixels per DIP.
