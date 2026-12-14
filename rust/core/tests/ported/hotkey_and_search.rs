@@ -3,8 +3,7 @@ use opennote_core::*;
 
 #[test]
 fn parses() {
-    let (ctrl, alt, shift, win) =
-        (HotkeyGesture::MOD_CONTROL, HotkeyGesture::MOD_ALT, HotkeyGesture::MOD_SHIFT, HotkeyGesture::MOD_WIN);
+    let (ctrl, alt, shift, win) = (HotkeyGesture::MOD_CONTROL, HotkeyGesture::MOD_ALT, HotkeyGesture::MOD_SHIFT, HotkeyGesture::MOD_WIN);
     for (text, modifiers, virtual_key) in
         [("Ctrl+Alt+N", ctrl | alt, 0x4E), ("win + shift + f5", win | shift, 0x74), ("Ctrl+Space", ctrl, 0x20), ("Alt+1", alt, 0x31)]
     {
@@ -22,12 +21,9 @@ fn rejects() {
 
 #[test]
 fn search() {
-    for (text, query, expected) in [
-        ("Ghi chú họp", "ghi chu", true),
-        ("Buy MILK and eggs", "eggs milk", true),
-        ("Buy milk", "bread", false),
-        ("anything", "  ", true),
-    ] {
+    for (text, query, expected) in
+        [("Ghi chú họp", "ghi chu", true), ("Buy MILK and eggs", "eggs milk", true), ("Buy milk", "bread", false), ("anything", "  ", true)]
+    {
         assert_eq!(note_search::matches_text(text, query), expected, "{text} / {query}");
     }
 }

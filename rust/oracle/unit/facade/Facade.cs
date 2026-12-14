@@ -133,7 +133,7 @@ public static class Facade
     /// <summary>Where the note was: x, y and the time, three numbers each.</summary>
     public static string ThrowSpeed(List<double> samples, double releaseMs)
     {
-        if (!Usable(samples.Append(releaseMs)))
+        if (!Usable([.. samples, releaseMs]))
             return "skipped";
         var (x, y) = Throw.ReleaseVelocity(Samples(samples), (long)releaseMs);
         return $"{Num(x)} {Num(y)}";
@@ -141,7 +141,7 @@ public static class Facade
 
     public static string ShakeTurns(List<double> samples, double minStroke)
     {
-        if (!Usable(samples.Append(minStroke)))
+        if (!Usable([.. samples, minStroke]))
             return "skipped";
         var detector = new ShakeDetector(minStroke);
         return string.Join(" ", Samples(samples).Select(s => (detector.Feed(s.X, s.Y, s.Ms) ? "turn" : "") + detector.Reversals));
@@ -150,7 +150,7 @@ public static class Facade
     /// <summary>x, y, speeds and the box's edges, then the steps.</summary>
     public static string FlightPath(List<double> start, List<double> steps)
     {
-        if (start.Count != 8 || !Usable(start.Concat(steps)))
+        if (start.Count != 8 || !Usable([.. start, .. steps]))
             return "skipped";
         var f = new Flight(start[0], start[1], start[2], start[3], start[4], start[5], start[6], start[7]);
         return string.Join("\n", steps.Select(s =>
@@ -164,7 +164,7 @@ public static class Facade
 
     static byte[] Bytes(List<int> numbers) => numbers.Select(n => (byte)n).ToArray();
 
-    public static string WaveHeader(int dataBytes) => Convert.ToHexString(WaveFile.Header(dataBytes));
+    public static string WaveHeaders(List<int> dataBytes) => string.Join(" ", dataBytes.Select(n => Convert.ToHexString(WaveFile.Header(n))));
 
     public static string Waveform(List<int> file, int bars)
     {
@@ -194,6 +194,9 @@ public static class Facade
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    /// <summary>The file's own bytes as text: a byte order mark would show.</summary>
+    static string Raw(string path) => Encoding.UTF8.GetString(File.ReadAllBytes(path));
 
     /// <summary>Ids and times made up on the spot, different every run.</summary>
     static string WithoutNew(string json, string input) => string.Join("\r\n", json.Split("\r\n").Select(line =>
@@ -234,7 +237,7 @@ public static class Facade
         {
             return ex.Message;
         }
-        return WithoutNew(File.ReadAllText(store.FilePath), json);
+        return WithoutNew(Raw(store.FilePath), json);
     });
 
     /// <summary>The C# app may cut a long name in the middle of an emoji; the port before it.</summary>
@@ -257,7 +260,7 @@ public static class Facade
             // The virus scanner may still hold the file just written: that isn't what is compared.
             for (int i = 0; i < 50 && settings.Update(dir, _ => { }) is not null; i++)
                 Thread.Sleep(20);
-            return settings.Update(dir, _ => { }) ?? File.ReadAllText(AppSettings.PathIn(dir));
+            return settings.Update(dir, _ => { }) ?? Raw(AppSettings.PathIn(dir));
         }
         catch (ArgumentException ex) // an infinite size: the C# app doesn't expect it, the port says it couldn't save
         {

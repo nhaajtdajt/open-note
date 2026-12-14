@@ -63,9 +63,8 @@ impl<'a> Reader<'a> {
 
     /// The error, with where it is: the path to the value and the line and byte of `at`.
     fn fail<T>(&self, at: usize, message: impl AsRef<str>) -> Result<T> {
-        const QUOTED: [char; 18] = [
-            '.', ' ', '\'', '/', '"', '[', ']', '(', ')', '\t', '\n', '\r', '\u{c}', '\u{8}', '\\', '\u{85}', '\u{2028}', '\u{2029}',
-        ];
+        const QUOTED: [char; 18] =
+            ['.', ' ', '\'', '/', '"', '[', ']', '(', ')', '\t', '\n', '\r', '\u{c}', '\u{8}', '\\', '\u{85}', '\u{2028}', '\u{2029}'];
         let line_ends = (0..at).filter(|i| self.bytes[*i] == b'\n' || self.comment_returns.contains(i));
         let (line, start) = line_ends.fold((0, 0), |(line, _), end| (line + 1, end + 1));
         let byte = at - start;
@@ -212,7 +211,10 @@ impl<'a> Reader<'a> {
                 let object = c == b'{';
                 if self.open.len() == MAX_DEPTH {
                     let kind = if object { "object" } else { "array" };
-                    return self.fail(self.at, format!("The maximum configured depth of {MAX_DEPTH} has been exceeded. Cannot read next JSON {kind}."));
+                    return self.fail(
+                        self.at,
+                        format!("The maximum configured depth of {MAX_DEPTH} has been exceeded. Cannot read next JSON {kind}."),
+                    );
                 }
                 self.open.push(object);
                 self.at += 1;
@@ -258,13 +260,19 @@ impl<'a> Reader<'a> {
                                 match self.bytes.get(i) {
                                     None => return self.fail(end, END_OF_STRING),
                                     Some(d) if d.is_ascii_hexdigit() => {}
-                                    Some(_) => {
-                                        return self.fail_at_byte(i, "is not a hex digit following '\\u' within a JSON string. The string should be correctly escaped.")
-                                    }
+                                    Some(_) => return self.fail_at_byte(
+                                        i,
+                                        "is not a hex digit following '\\u' within a JSON string. The string should be correctly escaped.",
+                                    ),
                                 }
                             }
                         }
-                        Some(_) => return self.fail_at_byte(i, "is an invalid escapable character within a JSON string. The string should be correctly escaped."),
+                        Some(_) => {
+                            return self.fail_at_byte(
+                                i,
+                                "is an invalid escapable character within a JSON string. The string should be correctly escaped.",
+                            )
+                        }
                     }
                 }
                 Some(0..=0x1f) => return self.fail_at_byte(i, "is invalid within a JSON string. The string should be correctly escaped."),
@@ -279,8 +287,7 @@ impl<'a> Reader<'a> {
 
     fn number(&mut self) -> Result<()> {
         const NOT_A_DELIMITER: &str = "is an invalid end of a number. Expected a delimiter.";
-        const AFTER_SIGN: &str =
-            "is invalid within a number, immediately after a sign character ('+' or '-'). Expected a digit ('0'-'9').";
+        const AFTER_SIGN: &str = "is invalid within a number, immediately after a sign character ('+' or '-'). Expected a digit ('0'-'9').";
         let (b, start) = (self.bytes, self.at);
         let is_digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
         let digits = |mut i: usize| {
@@ -653,7 +660,11 @@ impl<T: Json> Json for Option<T> {
         T::type_name()
     }
     fn read(r: &mut Reader) -> Result<Self> {
-        if r.token == Token::Null { Ok(None) } else { T::read(r).map(Some) }
+        if r.token == Token::Null {
+            Ok(None)
+        } else {
+            T::read(r).map(Some)
+        }
     }
     fn write(&self, w: &mut Writer) {
         match self {
@@ -755,11 +766,12 @@ macro_rules! json_object {
                 Ok(o)
             }
             fn write(&self, w: &mut $crate::json::Writer) {
-                let outer = std::mem::replace(&mut w.nulls, $crate::json::json_object!(@write $nulls, self));
+                let mut nulls = $crate::json::json_object!(@write $nulls, self);
+                std::mem::swap(&mut w.nulls, &mut nulls);
                 w.object(|w| {
                     $(self.$field.write_property(w, $key);)*
                 });
-                w.nulls = outer;
+                w.nulls = nulls;
             }
         }
     };

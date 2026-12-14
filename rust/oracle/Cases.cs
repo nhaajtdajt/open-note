@@ -178,9 +178,7 @@ sealed class Cases(int seed)
                 yield return A("OnScreen", note.ToList(), areas.ToList(), 48, 12);
             }
         }
-        yield return A("WaveHeader", 0);
-        yield return A("WaveHeader", 123456789);
-        yield return A("WaveHeader", int.MaxValue);
+        yield return A("WaveHeaders", new List<int> { 0, 123456789, int.MaxValue });
         foreach (var d in Dates)
         {
             yield return A("DateText", d);

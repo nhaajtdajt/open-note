@@ -122,7 +122,9 @@ impl AgentCommands {
         }
         add("");
         add(&format!("Commands (run as: {COMMAND} <command>):"));
-        add("  list [--archived | --all]       Notes on screen and closed ones, newest first (--archived: the archive; --all: everything).");
+        add(
+            "  list [--archived | --all]       Notes on screen and closed ones, newest first (--archived: the archive; --all: everything).",
+        );
         add("  search <words>                  Notes containing every word, archive included (case and accents ignored).");
         add("  read <note>... | read --all     Full text. <note> is the 8-character id from list/search, or the exact title.");
         add("  new --title <title> --text <text> [--image <file>]... [--color <color>]");
@@ -261,7 +263,11 @@ fn newest<'a>(notes: impl Iterator<Item = &'a Note>) -> Vec<&'a Note> {
 
 fn describe_all<'a>(notes: impl Iterator<Item = &'a Note>, none: &str) -> String {
     let list = newest(notes);
-    if list.is_empty() { none.into() } else { list.into_iter().map(describe).collect::<Vec<_>>().join("\n") }
+    if list.is_empty() {
+        none.into()
+    } else {
+        list.into_iter().map(describe).collect::<Vec<_>>().join("\n")
+    }
 }
 
 /// "3f2a9c1b  "Title"  (on screen, edited 2026-11-07 17:52, important)".

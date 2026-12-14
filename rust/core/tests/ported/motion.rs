@@ -22,8 +22,7 @@ fn release_velocity_is_the_speed_over_the_last_moments() {
 #[test]
 fn release_velocity_ignores_an_earlier_fast_part() {
     // fast at first, then slowed to a crawl right before letting go
-    let samples =
-        path(&[(0.0, 0.0, 0), (100.0, 0.0, 16), (200.0, 0.0, 32), (202.0, 0.0, 80), (203.0, 0.0, 100), (204.0, 0.0, 120)]);
+    let samples = path(&[(0.0, 0.0, 0), (100.0, 0.0, 16), (200.0, 0.0, 32), (202.0, 0.0, 80), (203.0, 0.0, 100), (204.0, 0.0, 120)]);
     assert!(release_velocity(&samples, 125).0.abs() < 100.0);
 }
 

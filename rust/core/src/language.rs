@@ -15,7 +15,13 @@ pub struct Language {
     pub voice_id: u16,
 }
 
-const fn language(code: &'static str, english_name: &'static str, native_name: &'static str, culture: &'static str, voice_id: u16) -> Language {
+const fn language(
+    code: &'static str,
+    english_name: &'static str,
+    native_name: &'static str,
+    culture: &'static str,
+    voice_id: u16,
+) -> Language {
     Language { code, english_name, native_name, culture, voice_id }
 }
 
@@ -47,10 +53,7 @@ impl Language {
     /// these and not English; otherwise the region's format language (many people run Windows in
     /// English with their own region); otherwise English.
     pub fn guess(display_language: &str, format_language: &str) -> &'static Language {
-        Self::find(display_language)
-            .filter(|l| *l != Self::english())
-            .or_else(|| Self::find(format_language))
-            .unwrap_or(Self::english())
+        Self::find(display_language).filter(|l| *l != Self::english()).or_else(|| Self::find(format_language)).unwrap_or(Self::english())
     }
 
     pub(crate) fn guess_from_windows() -> &'static Language {

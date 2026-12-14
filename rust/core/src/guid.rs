@@ -20,7 +20,8 @@ impl Guid {
         if s.len() != 36 || [8, 13, 18, 23].iter().any(|&i| s[i] != b'-') {
             return None;
         }
-        let digits: Vec<u8> = s.iter().filter(|&&c| c != b'-').map(|&c| (c as char).to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
+        let digits: Vec<u8> =
+            s.iter().filter(|&&c| c != b'-').map(|&c| (c as char).to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
         let mut b = [0; 16];
         for (byte, pair) in b.iter_mut().zip(digits.chunks_exact(2)) {
             *byte = pair[0] << 4 | pair[1];

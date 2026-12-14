@@ -13,7 +13,8 @@ fn master_shortcut_hides_only_when_every_note_is_showing() {
 #[test]
 fn saved_shortcut_picks_first_then_shows_selection_then_hides() {
     let [a, b, c] = [Guid::new(), Guid::new(), Guid::new()];
-    let action = |showing: &[Guid], saved: &[Guid]| for_focus_shortcut(&showing.iter().copied().collect(), &saved.iter().copied().collect());
+    let action =
+        |showing: &[Guid], saved: &[Guid]| for_focus_shortcut(&showing.iter().copied().collect(), &saved.iter().copied().collect());
     assert_eq!(action(&[a, b, c], &[]), FocusAction::Pick);
     assert_eq!(action(&[a, b, c], &[a]), FocusAction::ShowSet); // everything showing: narrow down
     assert_eq!(action(&[], &[a, b]), FocusAction::ShowSet); // all hidden: bring the selection back

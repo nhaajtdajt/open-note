@@ -134,7 +134,14 @@ impl DateTime {
         }
         let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
         let month_days = [31, 28 + leap as i64, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-        if year < 1 || !(1..=12).contains(&month) || day < 1 || day > month_days[month as usize - 1] || hour > 23 || minute > 59 || second > 59 {
+        if year < 1
+            || !(1..=12).contains(&month)
+            || day < 1
+            || day > month_days[month as usize - 1]
+            || hour > 23
+            || minute > 59
+            || second > 59
+        {
             return None;
         }
         let y = year - 1;

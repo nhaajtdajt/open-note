@@ -63,7 +63,8 @@ pub fn read_waveform(wav: &mut (impl Read + Seek), bars: usize) -> io::Result<(D
             for i in 0..count {
                 let at = size * i / count / align * align;
                 wav.seek(SeekFrom::Start((position + at) as u64))?;
-                let read = read_at_least(wav, &mut buffer)?;
+                let wanted = if size > at { buffer.len() } else { 0 };
+                let read = read_at_least(wav, &mut buffer[..wanted])?;
                 heights.push(peak(&buffer[..read]));
             }
             let loudest = heights.iter().fold(0.02, |a: f64, &b| a.max(b)); // silence stays flat instead of being blown up

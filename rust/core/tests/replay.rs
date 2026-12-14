@@ -1,6 +1,7 @@
 //! Asks the port everything the C# app's Core was asked (`oracle record`) and compares the answers.
 //! Another recording can be given in OPENNOTE_CASES.
 
+#[path = "../../oracle/gate/src/facade.rs"]
 mod facade;
 
 use facade::*;
@@ -57,7 +58,7 @@ fn ask(name: &str, args: &[Node]) -> Node {
         "ThrowSpeed" => throw_speed(&ds(0), d(1)),
         "ShakeTurns" => shake_turns(&ds(0), d(1)),
         "FlightPath" => flight_path(&ds(0), &ds(1)),
-        "WaveHeader" => wave_header(n(0)),
+        "WaveHeaders" => wave_headers(&ns(0)),
         "Waveform" => waveform(&ns(0), n(1)),
         "NotesFile" => notes_file(&t(0)),
         "NoteTexts" => note_texts(&t(0)),

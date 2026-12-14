@@ -65,11 +65,9 @@ fn strikethrough_round_trips_any_text() {
 
 #[test]
 fn from_version_1_keeps_old_tags_as_the_text_they_were() {
-    for (old, shown) in [
-        ("{s}template{/s}", "{s}template{/s}"),
-        (r"C:\{s} \\{/s} **b**", r"C:\{s} \\{/s} b"),
-        ("plain {red}r{/}", "plain r"),
-    ] {
+    for (old, shown) in
+        [("{s}template{/s}", "{s}template{/s}"), (r"C:\{s} \\{/s} **b**", r"C:\{s} \\{/s} b"), ("plain {red}r{/}", "plain r")]
+    {
         let text = from_version_1(old);
         assert_eq!(strip(&text), shown);
         assert_eq!(write(&parse(&text)), text);

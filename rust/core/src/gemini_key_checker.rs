@@ -62,7 +62,11 @@ pub fn parse_keys(text: &str) -> Vec<String> {
 /// Shows enough of a key to recognise it without displaying it in full.
 pub fn mask(key: &str) -> String {
     let length = len16(key);
-    if length <= 12 { "••••••".into() } else { format!("{}…{}", &key[..byte_at(key, 6)], &key[byte_at(key, length - 4)..]) }
+    if length <= 12 {
+        "••••••".into()
+    } else {
+        format!("{}…{}", &key[..byte_at(key, 6)], &key[byte_at(key, length - 4)..])
+    }
 }
 
 /// Asks the Gemini API to list one model. It proves the key works without using any of its

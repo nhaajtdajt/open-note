@@ -35,7 +35,11 @@ impl PixelRect {
     pub fn intersect(&self, o: &PixelRect) -> PixelRect {
         let (x, y) = (self.x.max(o.x), self.y.max(o.y));
         let (r, b) = (self.right().min(o.right()), self.bottom().min(o.bottom()));
-        if r > x && b > y { PixelRect::new(x, y, r.wrapping_sub(x), b.wrapping_sub(y)) } else { PixelRect::default() }
+        if r > x && b > y {
+            PixelRect::new(x, y, r.wrapping_sub(x), b.wrapping_sub(y))
+        } else {
+            PixelRect::default()
+        }
     }
 
     pub fn area(&self) -> i64 {
@@ -70,19 +74,15 @@ pub fn ensure_visible(note: PixelRect, work_areas: &[PixelRect], min_visible: i3
 /// Moves the rectangle fully inside `area`, shrinking it if it is larger.
 pub fn clamp_into(r: PixelRect, area: PixelRect) -> PixelRect {
     let (w, h) = (r.width.min(area.width), r.height.min(area.height));
-    PixelRect::new(
-        r.x.max(area.x).min(area.right().wrapping_sub(w)),
-        r.y.max(area.y).min(area.bottom().wrapping_sub(h)),
-        w,
-        h,
-    )
+    PixelRect::new(r.x.max(area.x).min(area.right().wrapping_sub(w)), r.y.max(area.y).min(area.bottom().wrapping_sub(h)), w, h)
 }
 
 /// The work area containing the point, else the nearest one. There must be at least one.
 pub fn area_for(p: PixelPoint, work_areas: &[PixelRect]) -> PixelRect {
-    *work_areas.iter().find(|a| a.contains(p)).unwrap_or_else(|| {
-        work_areas.iter().min_by_key(|a| distance_squared(a, p)).expect("no work area")
-    })
+    *work_areas
+        .iter()
+        .find(|a| a.contains(p))
+        .unwrap_or_else(|| work_areas.iter().min_by_key(|a| distance_squared(a, p)).expect("no work area"))
 }
 
 fn best_area(note: PixelRect, work_areas: &[PixelRect]) -> PixelRect {
@@ -97,7 +97,13 @@ fn best_area(note: PixelRect, work_areas: &[PixelRect]) -> PixelRect {
 fn distance_squared(a: &PixelRect, p: PixelPoint) -> i64 {
     let along = |v: i32, from: i32, to: i32| -> i64 {
         // Subtracted as 32-bit numbers, as in C#.
-        if v < from { from.wrapping_sub(v) as i64 } else if v >= to { v.wrapping_sub(to).wrapping_add(1) as i64 } else { 0 }
+        if v < from {
+            from.wrapping_sub(v) as i64
+        } else if v >= to {
+            v.wrapping_sub(to).wrapping_add(1) as i64
+        } else {
+            0
+        }
     };
     let (dx, dy) = (along(p.x, a.x, a.right()), along(p.y, a.y, a.bottom()));
     dx.wrapping_mul(dx).wrapping_add(dy.wrapping_mul(dy))

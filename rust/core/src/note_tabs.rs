@@ -30,7 +30,11 @@ pub fn group_of(data: &StoreData, note: Guid) -> Option<&NoteGroup> {
 pub fn tabs(data: &StoreData, note: Guid) -> Vec<Guid> {
     let ids = group_of(data, note).map_or(&[][..], |g| &g.notes);
     let showing: Vec<Guid> = ids.iter().copied().filter(|&id| data.note(id).is_some_and(|n| n.state == NoteState::Visible)).collect();
-    if showing.is_empty() { vec![note] } else { showing }
+    if showing.is_empty() {
+        vec![note]
+    } else {
+        showing
+    }
 }
 
 /// The note whose window shows: the active tab, or the first one when that was closed.

@@ -62,7 +62,9 @@ fn text_is_matched_to_one_of_your_languages() {
 fn instructions_vietnamese_learning_english_are_the_same_as_before() {
     let text = build_instructions(l("vi"), l("en"));
     assert!(text.starts_with("You help a Vietnamese-speaking user with short text from their sticky notes. It is usually English they are learning, or Vietnamese they want in English."));
-    assert!(text.contains("- mode: \"translate\" if the text is only Vietnamese (there is no English sentence in it to check), otherwise \"check\"."));
+    assert!(text.contains(
+        "- mode: \"translate\" if the text is only Vietnamese (there is no English sentence in it to check), otherwise \"check\"."
+    ));
     assert!(text.contains("\"Nếu nghĩa tiếng Việt là '…' thì nên viết '…'. Còn câu bạn viết nghĩa là '…'.\""));
     assert!(!text.replace("JSON object", "").contains('{')); // every placeholder filled
 }

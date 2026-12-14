@@ -24,7 +24,11 @@ pub const MAX_BYTES: u64 = 200 * 1024 * 1024;
 
 /// 2 only when the note uses what version 1 doesn't know (strikethrough, videos, recordings), so an older Open Note still opens the rest.
 fn version_for(text: &str) -> i32 {
-    if inline_markup::from_version_1(text) != text || referenced(text).any(|p| is_video(p) || is_voice(p)) { 2 } else { 1 }
+    if inline_markup::from_version_1(text) != text || referenced(text).any(|p| is_video(p) || is_voice(p)) {
+        2
+    } else {
+        1
+    }
 }
 
 /// The note as plain text: the title, a blank line, then the text without formatting marks (a picture becomes "[image]", a video "[video]"…).
@@ -172,7 +176,11 @@ pub fn suggested_name(note: &Note) -> String {
     if len16(name) > 60 {
         name = name[..byte_at(name, 60)].trim_end();
     }
-    if name.is_empty() { "Note".into() } else { name.into() }
+    if name.is_empty() {
+        "Note".into()
+    } else {
+        name.into()
+    }
 }
 
 /// What an .onote file holds (camelCase JSON, like notes.json).

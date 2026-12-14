@@ -1,2 +1,4 @@
 bin/
 obj/
+# the log of gate.sh
+unit/rust/

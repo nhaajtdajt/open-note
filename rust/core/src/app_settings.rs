@@ -125,7 +125,8 @@ const OPEN_CODE_MODELS: [&str; 3] = ["big-pickle", "deepseek-v4.1-flash-free", "
 
 /// The default list up to version 1.0.x, saved in many settings.json files: slow (Flash first)
 /// and with two models Google has retired. A file still holding exactly this list gets the new one.
-const OLD_DEFAULT_GEMINI_MODELS: [&str; 4] = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
+const OLD_DEFAULT_GEMINI_MODELS: [&str; 4] =
+    ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -224,9 +225,7 @@ json_object!(AiServiceSetting, "OpenNote.Core.AiServiceSetting", nulls, {
 impl AppSettings {
     /// The display language: the one picked, else the old card language, else guessed from Windows.
     pub fn display_language(&self) -> &'static Language {
-        Language::find(&self.ui_language)
-            .or_else(|| Language::find(&self.help_language))
-            .unwrap_or_else(Language::guess_from_windows)
+        Language::find(&self.ui_language).or_else(|| Language::find(&self.help_language)).unwrap_or_else(Language::guess_from_windows)
     }
 
     pub fn native(&self) -> &'static Language {

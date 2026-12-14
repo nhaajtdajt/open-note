@@ -127,9 +127,13 @@ pub(crate) fn to_lower_invariant(s: &str) -> String {
     let source = wide(s);
     let len = source.len() as i32;
     let mut out = vec![0; source.len()]; // this mapping never changes the length
-    // SAFETY: both buffers are `len` long and live through the call.
+                                         // SAFETY: both buffers are `len` long and live through the call.
     let n = unsafe { LCMapStringEx(INVARIANT, LCMAP_LOWERCASE, source.as_ptr(), len, out.as_mut_ptr(), len, null(), null(), 0) };
-    if n > 0 { String::from_utf16_lossy(&out[..n as usize]) } else { s.to_owned() }
+    if n > 0 {
+        String::from_utf16_lossy(&out[..n as usize])
+    } else {
+        s.to_owned()
+    }
 }
 
 /// Two-letter code of Windows' display language (`CultureInfo.CurrentUICulture`).
@@ -138,13 +142,17 @@ pub(crate) fn display_language() -> String {
     let (mut count, mut len, mut buffer) = (0, 512, [0; 512]);
     // SAFETY: `len` is the size of `buffer`.
     let ok = unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer.as_mut_ptr(), &mut len) };
-    if ok != 0 && count > 0 { language_code(&buffer) } else { format_language() }
+    if ok != 0 && count > 0 {
+        language_code(&buffer)
+    } else {
+        format_language()
+    }
 }
 
 /// Two-letter code of the region's format language (`CultureInfo.CurrentCulture`).
 pub(crate) fn format_language() -> String {
     let mut buffer = [0; 85]; // LOCALE_NAME_MAX_LENGTH
-    // SAFETY: the length passed is the buffer's.
+                              // SAFETY: the length passed is the buffer's.
     unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
     language_code(&buffer)
 }
@@ -213,10 +221,13 @@ pub(crate) fn replace_file(source: &Path, destination: &Path, backup: &Path) -> 
     let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
     let (source, destination, backup) = (wide(source), wide(destination), wide(backup));
     // SAFETY: three null-terminated paths that live through the call.
-    let ok = unsafe {
-        ReplaceFileW(destination.as_ptr(), source.as_ptr(), backup.as_ptr(), REPLACEFILE_IGNORE_MERGE_ERRORS, null(), null())
-    };
-    if ok != 0 { Ok(()) } else { Err(FileError::without_path(&io::Error::last_os_error())) }
+    let ok =
+        unsafe { ReplaceFileW(destination.as_ptr(), source.as_ptr(), backup.as_ptr(), REPLACEFILE_IGNORE_MERGE_ERRORS, null(), null()) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(FileError::without_path(&io::Error::last_os_error()))
+    }
 }
 
 /// A file that couldn't be read or written: .NET's IOException or UnauthorizedAccessException, with the message it gives.
@@ -266,7 +277,11 @@ impl FileError {
             Some(code) => {
                 let windows = e.to_string();
                 let windows = windows.trim_end_matches(&format!(" (os error {code})"));
-                if path.is_empty() { windows.into() } else { format!("{windows} :{path}") }
+                if path.is_empty() {
+                    windows.into()
+                } else {
+                    format!("{windows} :{path}.")
+                }
             }
             None => e.to_string(),
         };

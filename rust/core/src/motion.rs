@@ -26,7 +26,11 @@ pub fn release_velocity(samples: &[MotionSample], release_ms: i64) -> (f64, f64)
     }
     let from = samples[first];
     let seconds = (last.ms - from.ms) as f64 / 1000.0;
-    if seconds < 0.015 { (0.0, 0.0) } else { ((last.x - from.x) / seconds, (last.y - from.y) / seconds) }
+    if seconds < 0.015 {
+        (0.0, 0.0)
+    } else {
+        ((last.x - from.x) / seconds, (last.y - from.y) / seconds)
+    }
 }
 
 const MAX_STROKE_MS: i64 = 320; // each stroke must be quick…

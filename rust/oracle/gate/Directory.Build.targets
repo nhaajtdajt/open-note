@@ -1,0 +1,10 @@
+<Project>
+
+  <!-- For the driver projects rust-anything writes under .rust-anything: what the app's own project says. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Globalization.UseNls" Value="true" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
+
+</Project>

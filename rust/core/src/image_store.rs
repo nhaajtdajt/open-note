@@ -27,13 +27,25 @@ pub fn is_voice(relative_path: &str) -> bool {
 
 /// The line stored in a note for a picture, a video or a voice recording.
 pub fn line(relative_path: &str) -> String {
-    let kind = if is_video(relative_path) { "video" } else if is_voice(relative_path) { "voice" } else { "image" };
+    let kind = if is_video(relative_path) {
+        "video"
+    } else if is_voice(relative_path) {
+        "voice"
+    } else {
+        "image"
+    };
     format!("![{kind}]({relative_path})")
 }
 
 /// What lists and text files show instead of the picture, in the display language.
 pub fn placeholder(relative_path: &str) -> &'static str {
-    ui::t(if is_video(relative_path) { "[video]" } else if is_voice(relative_path) { "[voice recording]" } else { "[image]" })
+    ui::t(if is_video(relative_path) {
+        "[video]"
+    } else if is_voice(relative_path) {
+        "[voice recording]"
+    } else {
+        "[image]"
+    })
 }
 
 /// The path, when the whole line is a picture, video or recording written by [`line`] (`IsImageLine`).
@@ -139,7 +151,13 @@ impl ImageStore {
             used.extend(names_in_file(raw));
         }
         let folders = [FOLDER_NAME, VIDEO_FOLDER, VOICE_FOLDER].map(|f| self.data_directory.join(f));
-        folders.iter().filter_map(|f| fs::read_dir(f).ok()).flatten().flatten().filter(|file| delete_unless_used(&file.path(), &used)).count()
+        folders
+            .iter()
+            .filter_map(|f| fs::read_dir(f).ok())
+            .flatten()
+            .flatten()
+            .filter(|file| delete_unless_used(&file.path(), &used))
+            .count()
     }
 }
 

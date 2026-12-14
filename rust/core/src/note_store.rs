@@ -96,7 +96,11 @@ impl NoteStore {
         sys::create_directory(&self.directory)?;
         let (file, temp) = (self.file_path(), self.directory.join("notes.json.tmp"));
         sys::write_to_disk(&temp, &json::serialize(data)?)?;
-        if file.is_file() { sys::replace_file(&temp, &file, &self.backup_path()) } else { sys::move_file(&temp, &file) }
+        if file.is_file() {
+            sys::replace_file(&temp, &file, &self.backup_path())
+        } else {
+            sys::move_file(&temp, &file)
+        }
     }
 }
 

@@ -6,7 +6,11 @@
 
 /// `text.Length` in C#.
 pub fn len16(text: &str) -> usize {
-    if text.is_ascii() { text.len() } else { text.chars().map(char::len_utf16).sum() }
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.chars().map(char::len_utf16).sum()
+    }
 }
 
 /// The byte offset of a UTF-16 offset, clamped to the text; inside an emoji, the one before it.

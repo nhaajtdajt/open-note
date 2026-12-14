@@ -4,7 +4,12 @@ use opennote_core::*;
 const PNG: &str = "images/0123456789abcdef0123456789abcdef.png";
 
 fn host(notes: Vec<Note>) -> FakeHost {
-    FakeHost { notes, settings: AppSettings { native_language: "vi".into(), ..Default::default() }, pictures: Some(PNG.into()), saved: vec![] }
+    FakeHost {
+        notes,
+        settings: AppSettings { native_language: "vi".into(), ..Default::default() },
+        pictures: Some(PNG.into()),
+        saved: vec![],
+    }
 }
 
 fn with_notes() -> FakeHost {
@@ -89,7 +94,8 @@ fn new_turns_markdown_lists_into_note_lines_and_adds_pictures_at_the_end() {
     let picture = dir.0.join("agent-test.png");
     std::fs::write(&picture, [1, 2, 3]).unwrap();
     let picture = picture.to_string_lossy().into_owned();
-    let args = ["new", "--title", "Kế hoạch", "--text", "- [ ] Gửi CV\n- [x] Ôn bài\n- Họp 9h", "--image", &picture, "--color", "index card"];
+    let args =
+        ["new", "--title", "Kế hoạch", "--text", "- [ ] Gửi CV\n- [x] Ôn bài\n- Họp 9h", "--image", &picture, "--color", "index card"];
     let (code, output) = run(&mut host, &args);
     assert_eq!(code, 0);
     assert!(output.contains("Created note"));

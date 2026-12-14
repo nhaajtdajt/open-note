@@ -1,0 +1,4 @@
+# Read by `dotnet build` for the driver projects rust-anything writes under .rust-anything: they need
+# the app's framework, not plain net10.0.
+-p:TargetFramework=net10.0-windows
+-p:UseWPF=true

@@ -75,12 +75,20 @@ pub fn strip(hex: &str) -> Rgb {
         return parse_rgb(known.strip_hex);
     }
     // Dark papers get a lighter strip (a darker one would vanish), light papers a deeper one.
-    if is_dark(hex) { mix(parse_rgb(hex), (255, 255, 255), 0.1) } else { mix(parse_rgb(hex), (0, 0, 0), 0.07) }
+    if is_dark(hex) {
+        mix(parse_rgb(hex), (255, 255, 255), 0.1)
+    } else {
+        mix(parse_rgb(hex), (0, 0, 0), 0.07)
+    }
 }
 
 /// "Ink": text color mixed from the paper's own hue, so text sits on the note naturally.
 pub fn ink(hex: &str) -> Rgb {
-    if is_dark(hex) { mix(parse_rgb(hex), (255, 255, 255), 0.9) } else { mix(parse_rgb(hex), (0, 0, 0), 0.84) }
+    if is_dark(hex) {
+        mix(parse_rgb(hex), (255, 255, 255), 0.9)
+    } else {
+        mix(parse_rgb(hex), (0, 0, 0), 0.84)
+    }
 }
 
 /// Linear blend from `a` (t = 0) to `b` (t = 1).

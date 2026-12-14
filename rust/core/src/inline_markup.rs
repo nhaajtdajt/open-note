@@ -113,7 +113,9 @@ impl Spans<'_> {
             if b[i] == b'*' {
                 let run = b[i..end].iter().take(3).take_while(|&&c| c == b'*').count();
                 let content = i + run;
-                if let Some(close) = if content < end && !starts_with_space(&b[content..]) { find_marker(b, content, end, run) } else { None } {
+                if let Some(close) =
+                    if content < end && !starts_with_space(&b[content..]) { find_marker(b, content, end, run) } else { None }
+                {
                     self.push(&mut plain, 0);
                     let mut inner = vec![];
                     let mut k = content;
@@ -235,7 +237,11 @@ pub fn from_version_1(text: &str) -> String {
 
 /// The text without any markers, for titles, previews and search.
 pub fn strip(text: &str) -> Cow<'_, str> {
-    if has_markup(text) { parse(text).into_iter().map(|s| s.text).collect::<String>().into() } else { text.into() }
+    if has_markup(text) {
+        parse(text).into_iter().map(|s| s.text).collect::<String>().into()
+    } else {
+        text.into()
+    }
 }
 
 fn merge(spans: &[StyledSpan]) -> Vec<StyledSpan> {
@@ -290,7 +296,11 @@ fn find_tag(b: &[u8], from: usize, end: usize, tag: &[u8]) -> Option<usize> {
 /// Steps over a run of backslashes, and over the tag's "{" when they escape it.
 fn skip_backslashes(b: &[u8], i: usize) -> usize {
     let run = backslash_run(b, i);
-    if run % 2 == 1 && is_tag_at(b, i + run) { i + run + 1 } else { i + run }
+    if run % 2 == 1 && is_tag_at(b, i + run) {
+        i + run + 1
+    } else {
+        i + run
+    }
 }
 
 /// Next unescaped run of exactly `count` asterisks' worth of marker, after `from` and before `end`.
@@ -324,7 +334,7 @@ fn decode_backslashes(b: &[u8], i: usize, into: &mut Vec<u8>) -> usize {
         return next;
     }
     into.resize(into.len() + run / 2, b'\\');
-    if run % 2 == 0 {
+    if run.is_multiple_of(2) {
         return next; // the asterisk or tag is a marker (or plain text if nothing closes it)
     }
     into.push(b[next]);

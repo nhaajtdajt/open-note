@@ -1,6 +1,6 @@
 //! The xUnit tests of `tests/OpenNote.Tests` that test Core, with the same cases and expected values.
 
-#[path = "../facade/mod.rs"]
+#[path = "../../../oracle/gate/src/facade.rs"]
 #[allow(dead_code)]
 mod facade;
 

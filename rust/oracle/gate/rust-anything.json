@@ -1,0 +1,1230 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "D:\\open-note-lab\\rust\\oracle\\unit",
+  "unit": "facade/",
+  "language": "csharp",
+  "kind": "ffi",
+  "crate_name": "opennote-gate",
+  "exports": [
+    {
+      "name": "MarkupParse",
+      "file": "facade/Facade.cs",
+      "line": 42,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.MarkupParse(string text)"
+    },
+    {
+      "name": "MarkupWrite",
+      "file": "facade/Facade.cs",
+      "line": 45,
+      "params": [
+        {
+          "name": "texts",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<string>"
+        },
+        {
+          "name": "styles",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.MarkupWrite(List<string> texts, List<int> styles)"
+    },
+    {
+      "name": "MarkupRewrite",
+      "file": "facade/Facade.cs",
+      "line": 57,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.MarkupRewrite(string text)"
+    },
+    {
+      "name": "MarkupStrip",
+      "file": "facade/Facade.cs",
+      "line": 58,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.MarkupStrip(string text)"
+    },
+    {
+      "name": "MarkupFromVersion1",
+      "file": "facade/Facade.cs",
+      "line": 59,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.MarkupFromVersion1(string text)"
+    },
+    {
+      "name": "ChecklistToggle",
+      "file": "facade/Facade.cs",
+      "line": 65,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "caret",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.ChecklistToggle(string text, int caret)"
+    },
+    {
+      "name": "ChecklistEnter",
+      "file": "facade/Facade.cs",
+      "line": 66,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "caret",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.ChecklistEnter(string text, int caret)"
+    },
+    {
+      "name": "ChecklistIsBoxAt",
+      "file": "facade/Facade.cs",
+      "line": 67,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "index",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "bool",
+      "prototype": "OpenNote.Oracle.Facade.ChecklistIsBoxAt(string text, int index)"
+    },
+    {
+      "name": "ChecklistItems",
+      "file": "facade/Facade.cs",
+      "line": 68,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.ChecklistItems(string text)"
+    },
+    {
+      "name": "QuickInsertExpand",
+      "file": "facade/Facade.cs",
+      "line": 69,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "caret",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "typed",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.QuickInsertExpand(string text, int caret, string typed)"
+    },
+    {
+      "name": "LooksVietnamese",
+      "file": "facade/Facade.cs",
+      "line": 74,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "bool",
+      "prototype": "OpenNote.Oracle.Facade.LooksVietnamese(string text)"
+    },
+    {
+      "name": "LanguageOf",
+      "file": "facade/Facade.cs",
+      "line": 75,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "native",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "learning",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.LanguageOf(string text, string native, string learning)"
+    },
+    {
+      "name": "LanguageGuess",
+      "file": "facade/Facade.cs",
+      "line": 76,
+      "params": [
+        {
+          "name": "display",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "format",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.LanguageGuess(string display, string format)"
+    },
+    {
+      "name": "UiText",
+      "file": "facade/Facade.cs",
+      "line": 78,
+      "params": [
+        {
+          "name": "language",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "english",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "args",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<string>"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.UiText(string language, string english, List<string> args)"
+    },
+    {
+      "name": "Hotkey",
+      "file": "facade/Facade.cs",
+      "line": 97,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.Hotkey(string text)"
+    },
+    {
+      "name": "SearchMatches",
+      "file": "facade/Facade.cs",
+      "line": 98,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "query",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "bool",
+      "prototype": "OpenNote.Oracle.Facade.SearchMatches(string text, string query)"
+    },
+    {
+      "name": "PaletteOf",
+      "file": "facade/Facade.cs",
+      "line": 99,
+      "params": [
+        {
+          "name": "hex",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.PaletteOf(string hex)"
+    },
+    {
+      "name": "PaletteMix",
+      "file": "facade/Facade.cs",
+      "line": 101,
+      "params": [
+        {
+          "name": "from",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "to",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "t",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false,
+          "native_type": "double"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.PaletteMix(int from, int to, double t)"
+    },
+    {
+      "name": "ImageLine",
+      "file": "facade/Facade.cs",
+      "line": 104,
+      "params": [
+        {
+          "name": "line",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.ImageLine(string line)"
+    },
+    {
+      "name": "ImageFullPath",
+      "file": "facade/Facade.cs",
+      "line": 105,
+      "params": [
+        {
+          "name": "path",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.ImageFullPath(string path)"
+    },
+    {
+      "name": "IsFlower",
+      "file": "facade/Facade.cs",
+      "line": 106,
+      "params": [
+        {
+          "name": "mark",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "bool",
+      "prototype": "OpenNote.Oracle.Facade.IsFlower(string mark)"
+    },
+    {
+      "name": "SizeNext",
+      "file": "facade/Facade.cs",
+      "line": 108,
+      "params": [
+        {
+          "name": "width",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "height",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "restoreWidth",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "restoreHeight",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.SizeNext(int width, int height, int restoreWidth, int restoreHeight)"
+    },
+    {
+      "name": "OnScreen",
+      "file": "facade/Facade.cs",
+      "line": 117,
+      "params": [
+        {
+          "name": "note",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        },
+        {
+          "name": "areas",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        },
+        {
+          "name": "minVisible",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "topInset",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.OnScreen(List<int> note, List<int> areas, int minVisible, int topInset)"
+    },
+    {
+      "name": "ThrowSpeed",
+      "file": "facade/Facade.cs",
+      "line": 134,
+      "params": [
+        {
+          "name": "samples",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<double>"
+        },
+        {
+          "name": "releaseMs",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false,
+          "native_type": "double"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.ThrowSpeed(List<double> samples, double releaseMs)"
+    },
+    {
+      "name": "ShakeTurns",
+      "file": "facade/Facade.cs",
+      "line": 142,
+      "params": [
+        {
+          "name": "samples",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<double>"
+        },
+        {
+          "name": "minStroke",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false,
+          "native_type": "double"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.ShakeTurns(List<double> samples, double minStroke)"
+    },
+    {
+      "name": "FlightPath",
+      "file": "facade/Facade.cs",
+      "line": 151,
+      "params": [
+        {
+          "name": "start",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<double>"
+        },
+        {
+          "name": "steps",
+          "ts_type": "number[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<double>"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.FlightPath(List<double> start, List<double> steps)"
+    },
+    {
+      "name": "WaveHeaders",
+      "file": "facade/Facade.cs",
+      "line": 167,
+      "params": [
+        {
+          "name": "dataBytes",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.WaveHeaders(List<int> dataBytes)"
+    },
+    {
+      "name": "Waveform",
+      "file": "facade/Facade.cs",
+      "line": 169,
+      "params": [
+        {
+          "name": "file",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        },
+        {
+          "name": "bars",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.Waveform(List<int> file, int bars)"
+    },
+    {
+      "name": "NotesFile",
+      "file": "facade/Facade.cs",
+      "line": 224,
+      "params": [
+        {
+          "name": "json",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.NotesFile(string json)"
+    },
+    {
+      "name": "NoteTexts",
+      "file": "facade/Facade.cs",
+      "line": 244,
+      "params": [
+        {
+          "name": "json",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.NoteTexts(string json)"
+    },
+    {
+      "name": "SettingsFile",
+      "file": "facade/Facade.cs",
+      "line": 249,
+      "params": [
+        {
+          "name": "json",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.SettingsFile(string json)"
+    },
+    {
+      "name": "OnoteWrite",
+      "file": "facade/Facade.cs",
+      "line": 269,
+      "params": [
+        {
+          "name": "notesJson",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "picture",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.OnoteWrite(string notesJson, List<int> picture)"
+    },
+    {
+      "name": "OnoteRead",
+      "file": "facade/Facade.cs",
+      "line": 286,
+      "params": [
+        {
+          "name": "json",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.OnoteRead(string json)"
+    },
+    {
+      "name": "DateText",
+      "file": "facade/Facade.cs",
+      "line": 307,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.DateText(string text)"
+    },
+    {
+      "name": "TabsAfter",
+      "file": "facade/Facade.cs",
+      "line": 321,
+      "params": [
+        {
+          "name": "operations",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.TabsAfter(List<int> operations)"
+    },
+    {
+      "name": "AiContextOf",
+      "file": "facade/Facade.cs",
+      "line": 347,
+      "params": [
+        {
+          "name": "title",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "before",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AiContextOf(string title, string before)"
+    },
+    {
+      "name": "AiMessage",
+      "file": "facade/Facade.cs",
+      "line": 348,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "context",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AiMessage(string text, string context)"
+    },
+    {
+      "name": "AiInstructions",
+      "file": "facade/Facade.cs",
+      "line": 349,
+      "params": [
+        {
+          "name": "native",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "learning",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AiInstructions(string native, string learning)"
+    },
+    {
+      "name": "AiExtract",
+      "file": "facade/Facade.cs",
+      "line": 350,
+      "params": [
+        {
+          "name": "answer",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AiExtract(string answer)"
+    },
+    {
+      "name": "AiVerdict",
+      "file": "facade/Facade.cs",
+      "line": 351,
+      "params": [
+        {
+          "name": "word",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AiVerdict(string word)"
+    },
+    {
+      "name": "AiParse",
+      "file": "facade/Facade.cs",
+      "line": 356,
+      "params": [
+        {
+          "name": "gemini",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "native_type": "bool"
+        },
+        {
+          "name": "response",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AiParse(bool gemini, string response)"
+    },
+    {
+      "name": "AiCorrect",
+      "file": "facade/Facade.cs",
+      "line": 382,
+      "params": [
+        {
+          "name": "keys",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<string>"
+        },
+        {
+          "name": "models",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<string>"
+        },
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "statuses",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<int>"
+        },
+        {
+          "name": "body",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AiCorrect(List<string> keys, List<string> models, string text, List<int> statuses, string body)"
+    },
+    {
+      "name": "GeminiKeys",
+      "file": "facade/Facade.cs",
+      "line": 420,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "List<string>",
+      "prototype": "OpenNote.Oracle.Facade.GeminiKeys(string text)"
+    },
+    {
+      "name": "GeminiMask",
+      "file": "facade/Facade.cs",
+      "line": 421,
+      "params": [
+        {
+          "name": "key",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.GeminiMask(string key)"
+    },
+    {
+      "name": "AgentText",
+      "file": "facade/Facade.cs",
+      "line": 425,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AgentText(string text)"
+    },
+    {
+      "name": "AgentRun",
+      "file": "facade/Facade.cs",
+      "line": 428,
+      "params": [
+        {
+          "name": "notesJson",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "args",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "native_type": "List<string>"
+        },
+        {
+          "name": "style",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "string"
+        },
+        {
+          "name": "allowed",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "native_type": "bool"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "string",
+      "prototype": "OpenNote.Oracle.Facade.AgentRun(string notesJson, List<string> args, string style, bool allowed)"
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

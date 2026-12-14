@@ -1,5 +1,5 @@
-//! The same functions as `oracle/unit/Facade.cs`, calling the port: plain values in, plain values out.
-//! Used by the replay of the recorded answers and by rust-anything's crate (`oracle/gate`).
+//! The same functions as `unit/facade/Facade.cs`, calling the port: plain values in, plain values out.
+//! Used by this crate, made by rust-anything, and by the replay in `core/tests`.
 #![allow(clippy::ptr_arg)]
 
 use opennote_core::json::{double_to_string as num, serialize};
@@ -104,6 +104,11 @@ pub fn language_guess(display: &str, format: &str) -> String {
 }
 
 pub fn ui_text(language: &str, english: &str, args: &[String]) -> String {
+    // C# throws on a phrase with other braces than its blanks, which no row has; the port leaves them.
+    let blanks = (0..args.len()).fold(english.to_owned(), |text, i| text.replace(&format!("{{{i}}}"), ""));
+    if !args.is_empty() && blanks.contains(['{', '}']) {
+        return "bad blanks".into();
+    }
     ui::use_language(lang(language));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let text = if args.is_empty() { ui::t(english).to_owned() } else { ui::t_with(english, &args) };
@@ -153,7 +158,9 @@ pub fn size_next(width: i32, height: i32, restore_width: i32, restore_height: i3
 
 pub fn on_screen(note: &[i32], areas: &[i32], min_visible: i32, top_inset: i32) -> String {
     let rect = |n: &[i32]| match *n {
-        [x, y, w, h] if x.unsigned_abs() < 100_000 && y.unsigned_abs() < 100_000 && (1..100_000).contains(&w) && (1..100_000).contains(&h) => {
+        [x, y, w, h]
+            if x.unsigned_abs() < 100_000 && y.unsigned_abs() < 100_000 && (1..100_000).contains(&w) && (1..100_000).contains(&h) =>
+        {
             Some(PixelRect::new(x, y, w, h))
         }
         _ => None,
@@ -216,8 +223,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
 }
 
-pub fn wave_header(data_bytes: i32) -> String {
-    hex(&wave_file::header(data_bytes))
+pub fn wave_headers(data_bytes: &[i32]) -> String {
+    data_bytes.iter().map(|&n| hex(&wave_file::header(n))).collect::<Vec<_>>().join(" ")
 }
 
 pub fn waveform(file: &[i32], bars: i32) -> String {
@@ -261,12 +268,15 @@ fn without_new(json: &str, input: &str) -> String {
             let value = value.trim_end_matches([',', '"']);
             let made = match name.trim_start() {
                 "\"id" => !input.contains(value),
-                "\"createdUtc" | "\"modifiedUtc" => DateTime::parse_iso(value).is_some_and(|d| {
-                    d.kind == DateTimeKind::Utc && (DateTime::utc_now().ticks - d.ticks).abs() < 10 * 60 * 10_000_000
-                }),
+                "\"createdUtc" | "\"modifiedUtc" => DateTime::parse_iso(value)
+                    .is_some_and(|d| d.kind == DateTimeKind::Utc && (DateTime::utc_now().ticks - d.ticks).abs() < 10 * 60 * 10_000_000),
                 _ => false,
             };
-            if made { format!("{name}\": new") } else { line.to_owned() }
+            if made {
+                format!("{name}\": new")
+            } else {
+                line.to_owned()
+            }
         })
         .collect();
     lines.join("\r\n")
@@ -352,8 +362,8 @@ pub fn tabs_after(operations: &[i32]) -> String {
         id.0[3] = i as u8 + 1;
         id
     };
-    let mut data = StoreData::default();
-    data.notes = (0..5).map(|i| Note { id: id(i), heading: (i + 1).to_string(), ..Default::default() }).collect();
+    let notes = (0..5).map(|i| Note { id: id(i), heading: (i + 1).to_string(), ..Default::default() }).collect();
+    let mut data = StoreData { notes, ..Default::default() };
     let at = |n: i32| (n as u32 % 5) as usize;
     let mut log = vec![];
     for op in operations.chunks_exact(3) {
@@ -454,10 +464,7 @@ pub fn ai_correct(keys: &[String], models: &[String], text: &str, statuses: &[i3
         models: models.into(),
     };
     let ai = AiCorrector::new(
-        [
-            provider("Chat", ApiStyle::OpenAiChat, "https://chat.example/v1/"),
-            provider("Gemini", ApiStyle::Gemini, AiProvider::GEMINI_URL),
-        ],
+        [provider("Chat", ApiStyle::OpenAiChat, "https://chat.example/v1/"), provider("Gemini", ApiStyle::Gemini, AiProvider::GEMINI_URL)],
         lang("vi"),
         lang("en"),
     );
