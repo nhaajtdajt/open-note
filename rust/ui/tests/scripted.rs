@@ -218,6 +218,7 @@ fn a_session() {
     list.set_rows(vec![24.0; 30]);
     note.show();
     form.show();
+    assert!(!WinId::NONE.exists(), "no window is no window");
     run::install(App {
         note,
         form,
