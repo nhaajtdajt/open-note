@@ -470,10 +470,9 @@ internal partial class NoteWindow
         var into = _absorbInto!;
         _absorbInto = null;
         (Squeeze.ScaleX, Squeeze.ScaleY) = (1, 1);
+        Opacity = 1;
         if (into.IsVisible)
             _manager.MergeNotes(Note, into.Note);
-        else
-            Opacity = 1;
     }
 
     /// <summary>"Put into another note": the notes on the desktop this one can join.</summary>

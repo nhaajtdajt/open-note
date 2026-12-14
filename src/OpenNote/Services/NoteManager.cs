@@ -68,12 +68,25 @@ internal sealed class NoteManager
         {
             TakePlace(from, to);
             OpenWindow(to, activate);
-            if (_windows.TryGetValue(from.Id, out var old))
-                old.LeaveFront(); // only once the new one shows, so the desktop never flashes through
+            HideBehind(from);
         }
         else
             OpenWindow(to, activate);
         NoteMoved();
+    }
+
+    /// <summary>Hides a tab that isn't in front any more, once the new one has been drawn, so the desktop never flashes through.</summary>
+    void HideBehind(Note note)
+    {
+        if (!_windows.TryGetValue(note.Id, out var window))
+            return;
+        window.FinishInput();
+        window.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+        {
+            // By now it may be in front again (quick switching), taken out of the group, or closed.
+            if (_windows.GetValueOrDefault(note.Id) == window && NoteTabs.Front(_data, note) != note)
+                window.LeaveFront();
+        });
     }
 
     void TakePlace(Note from, Note to)
@@ -96,8 +109,7 @@ internal sealed class NoteManager
         front.Width = Math.Max(front.Width, _windows[front.Id].WidthForTabs(Tabs(front).Count)); // room for the titles
         _windows[front.Id].MoveToSavedPlace();
         _windows[front.Id].UpdateTabs();
-        if (_windows.TryGetValue(host.Id, out var old))
-            old.LeaveFront();
+        HideBehind(host);
         _windows[front.Id].Land();
         Changed();
     }
