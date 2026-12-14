@@ -278,29 +278,32 @@ impl NoteWindow {
         let glass = Rect::at(Point::default(), c.size()).inset(c.snap(MARGIN));
         let header = Rect { h: c.snap(HEADER), ..glass };
         let row = header.pad(0.0, 0.0, 0.0, if grouped { 0.0 } else { c.line_width(1.0) });
+        let middle = |h: f32| row.y + c.snap((row.h - h) / 2.0);
 
-        let mut left = glass.x + 5.0 + if grouped { 0.0 } else { 19.0 };
+        // Every margin and every width is rounded on its own, as WPF does.
+        let mut left = glass.x + c.snap(5.0) + if grouped { 0.0 } else { c.snap(19.0) };
         self.boxes.lock = Rect::default();
         if note.is_locked {
             let s = Text::single(LOCK, &TextStyle::new(ICONS, 10.0)).size;
-            self.boxes.lock = Rect::new(c.snap(left + 2.0), c.snap(row.y + (row.h - s.h) / 2.0), s.w, s.h);
-            left += s.w + 4.0;
+            self.boxes.lock = Rect::new(left + c.snap(2.0), middle(c.snap(s.h)), c.snap(s.w), c.snap(s.h));
+            left = self.boxes.lock.right() + c.snap(2.0);
         }
-        let right = glass.right() - 4.0;
-        let button = |nth: f32| Rect::new(c.snap(right - 26.0 * nth), c.snap(row.y + (row.h - 22.0) / 2.0), 26.0, 22.0);
+        let (right, w, h) = (glass.right() - c.snap(4.0), c.snap(26.0), c.snap(22.0));
+        let button = |nth: f32| Rect::new(right - w * nth, middle(h), w, h);
         let buttons = if grouped {
             for gone in [&mut self.pin, &mut self.close] {
                 gone.set_rect(Rect::default());
             }
             self.menu.set_rect(button(1.0));
             self.star.rect = Rect::default();
-            26.0
+            w
         } else {
             self.close.set_rect(button(1.0));
             self.menu.set_rect(button(2.0));
             self.pin.set_rect(button(3.0));
-            self.star.rect = Rect::new(glass.x - 12.0, glass.y - 12.0, 38.0, 38.0);
-            78.0
+            let (out, size) = (c.snap(12.0), c.snap(mark::BUTTON));
+            self.star.rect = Rect::new(glass.x - out, glass.y - out, size, size);
+            w * 3.0
         };
         self.boxes.column = Rect::new(left, row.y, (right - buttons - left).max(0.0), row.h);
         (self.boxes.glass, self.boxes.header) = (glass, header);
@@ -389,8 +392,9 @@ impl NoteWindow {
         let untitled = note.heading.trim().is_empty();
         let engaged = self.win.active() || self.hovered;
         let opacity = if !untitled { 0.9 } else if engaged && !note.is_locked { 0.4 } else { 0.0 };
-        let text = Text::new(if untitled { t("Untitled") } else { &note.heading }, &title_style(note), Fit::Trim((column.w - 8.0).max(0.0)));
-        let at = Point::new(c.snap(column.x + 4.0), c.snap(column.y + (column.h - text.size.h) / 2.0));
+        let side = c.snap(4.0);
+        let text = Text::new(if untitled { t("Untitled") } else { &note.heading }, &title_style(note), Fit::Trim((column.w - side * 2.0).max(0.0)));
+        let at = Point::new(column.x + side, column.y + c.snap((column.h - c.snap(text.size.h)) / 2.0));
         c.text(&text, at, Paper::of(note).ink().fade(opacity));
         self.boxes.title = Rect::at(at, text.size);
     }

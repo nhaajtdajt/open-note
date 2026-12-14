@@ -14,12 +14,31 @@ const STAR: &str =
 const NAVY: Color = Color::hex(0x1F2A5C);
 /// The badge inside its button.
 const BADGE: f32 = 31.0;
-const BADGE_BOX: Rect = Rect::new(0.0, 0.0, BADGE, BADGE);
+/// The whole button.
+pub const BUTTON: f32 = 38.0;
 const LAND: Ease = Ease::BackOut(0.8);
 
-/// The star in a box of this size, with the room a pen of this width needs.
-pub fn star(size: f32, pen: f32) -> Path {
-    Path::parse(STAR).uniform(Size::new(size, size), pen)
+/// The star in a box of this size, with the room a pen of this width needs. It is wider than tall: WPF puts it in
+/// the middle, on a whole pixel.
+pub fn star(size: f32, pen: f32, c: &Canvas) -> Path {
+    let star = Path::parse(STAR).uniform(Size::new(size, size), pen);
+    let down = c.snap((size - star.bounds().h - pen) / 2.0);
+    star.transformed(&Matrix::translation(0.0, down))
+}
+
+/// The same, this far inside the badge.
+fn star_inside(margin: f32, pen: f32, c: &Canvas, draw: impl FnOnce(&Canvas, Path)) {
+    let margin = c.snap(margin);
+    c.translate(margin, margin, |c| draw(c, star(badge(c) - margin * 2.0, pen, c)));
+}
+
+/// The badge's size, on whole pixels.
+fn badge(c: &Canvas) -> f32 {
+    c.snap(BADGE)
+}
+
+fn badge_box(c: &Canvas) -> Rect {
+    Rect::new(0.0, 0.0, badge(c), badge(c))
 }
 
 pub fn rounded(width: f32) -> Pen {
@@ -69,7 +88,7 @@ const SPREAD: f32 = 6.0;
 fn prepare_shadow(mark: &str, scale: f32) {
     let size = Size::new(BADGE + SPREAD * 2.0, BADGE + SPREAD * 2.0);
     kept(&format!("{mark} shadow"), (size.w * scale).round() as u32, || {
-        let shape = draw_pixels(size, scale, |c| c.translate(SPREAD, SPREAD, |c| if mark == "star" { paint_halo(c) } else { paint_flower(mark, BADGE_BOX, c) }));
+        let shape = draw_pixels(size, scale, |c| c.translate(SPREAD, SPREAD, |c| if mark == "star" { paint_halo(c) } else { paint_flower(mark, badge_box(c), c) }));
         Image::new(&shape.shadow(4.0 * scale, Color::BLACK.fade(0.35))).ok()
     });
 }
@@ -78,7 +97,7 @@ fn paint_shadow(mark: &str, c: &Canvas) {
     let (scale, size) = (c.scale(), BADGE + SPREAD * 2.0);
     if let Some(shadow) = kept(&format!("{mark} shadow"), (size * scale).round() as u32, || None) {
         let size = shadow.size(scale);
-        let out = (size.w - BADGE) / 2.0;
+        let out = SPREAD + (size.w - BADGE - SPREAD * 2.0) / 2.0;
         c.image(&shadow, Rect::at(Point::new(-out, 1.5 - out), size));
     }
 }
@@ -173,8 +192,8 @@ impl Mark {
 
     /// `button`: its place in the window.
     pub fn paint(&self, button: Rect, hot: bool, ink: Color, c: &Canvas) {
-        let middle = Point::new(BADGE / 2.0, BADGE / 2.0);
-        let inset = c.snap((button.w - BADGE) / 2.0);
+        let middle = badge_box(c).center();
+        let inset = c.snap((button.w - badge(c)) / 2.0);
         let hover = if hot { 1.14 } else { 1.0 };
         // Each is scaled and turned around the badge's middle.
         let placed = |c: &Canvas, size: f32, turn: f32, draw: &dyn Fn(&Canvas)| c.rotated(turn, middle, |c| c.scaled(size, size, middle, draw));
@@ -185,12 +204,14 @@ impl Mark {
             c.scaled(hover, hover, middle, |c| {
                 if flash > 0.0 {
                     let light = [(0.0, Color(0xCCFFF3A8)), (0.5, Color(0x66FFD84A)), (1.0, Color(0x00FFD84A))].map(|(at, color)| (at, color.fade(flash)));
-                    c.fill_ellipse(middle, 17.0 * flash_size, 17.0 * flash_size, Brush::Radial(&light));
+                    // Bigger than the badge, which cuts it off.
+                    let r = c.snap(34.0) / 2.0;
+                    c.scaled(flash_size, flash_size, middle, |c| c.clip(badge_box(c), |c| c.fill_ellipse(middle, r, r, Brush::Radial(&light))));
                 }
                 c.translate(x, y, |c| {
                     placed(c, size, turn, &|c| {
                         if outline > 0.0 {
-                            c.translate(3.0, 3.0, |c| c.stroke_path(&star(25.0, 1.9), ink.fade(outline), rounded(1.9)));
+                            star_inside(3.0, 1.9, c, |c, star| c.stroke_path(&star, ink.fade(outline), rounded(1.9)));
                         }
                         c.opacity(lit, paint_star);
                     })
@@ -198,7 +219,7 @@ impl Mark {
                 placed(c, flower_size, flower_turn, &|c| {
                     c.opacity(flower_shown, |c| {
                         paint_shadow(&self.flower, c);
-                        paint_flower(&self.flower, BADGE_BOX, c);
+                        paint_flower(&self.flower, badge_box(c), c);
                     })
                 });
             })
@@ -210,16 +231,14 @@ impl Mark {
 fn paint_star(c: &Canvas) {
     paint_shadow("star", c);
     paint_halo(c);
-    c.translate(3.0, 3.0, |c| {
-        let star = star(25.0, 1.8);
+    star_inside(3.0, 1.8, c, |c, star| {
         c.fill_path(&star, NAVY);
         c.stroke_path(&star, NAVY, rounded(1.8));
     });
 }
 
 fn paint_halo(c: &Canvas) {
-    c.translate(1.0, 1.0, |c| {
-        let halo = star(29.0, 4.2);
+    star_inside(1.0, 4.2, c, |c, halo| {
         c.fill_path(&halo, Color::WHITE);
         c.stroke_path(&halo, Color::WHITE, rounded(4.2));
     });
@@ -327,7 +346,7 @@ impl Picker {
                 c.fill_round(face, 18.0, back);
                 match choice.mark {
                     Some(note_marks::STAR) => {
-                        let path = star(22.0, 1.2);
+                        let path = star(22.0, 1.2, c);
                         c.translate(face.x + 7.0, face.y + 7.0, |c| {
                             c.fill_path(&path, NAVY);
                             c.stroke_path(&path, NAVY, rounded(1.2));

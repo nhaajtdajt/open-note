@@ -71,11 +71,48 @@ pub struct Font {
     pub spacing: f32,
     /// Per em: the middle of a line through the text, above the baseline, and how thick it is.
     pub strike: (f32, f32),
+    one_file: Option<OneFile>,
+}
+
+/// A variable font: regular and bold are in the same file.
+#[derive(Clone)]
+struct OneFile {
+    regular: IDWriteFontFace,
+    bold: IDWriteFontFace,
+    em: f32,
 }
 
 impl Font {
     pub fn natural(&self, size: f32) -> f32 {
         self.spacing * size
+    }
+
+    /// For a font with regular and bold in one file: how much wider each character is in bold, per em.
+    /// None for characters it doesn't have.
+    pub fn bold_extra(&self, text: &[u16]) -> Option<Vec<Option<f32>>> {
+        let OneFile { regular, bold, em } = self.one_file.as_ref()?;
+        let points: Vec<u32> = text.iter().map(|u| *u as u32).collect(); // halves of surrogate pairs: not there
+        let mut glyphs = vec![0u16; text.len()];
+        let width = |face: &IDWriteFontFace, glyphs: &[u16]| unsafe {
+            let mut m = vec![DWRITE_GLYPH_METRICS::default(); glyphs.len()];
+            let _ = face.GetDesignGlyphMetrics(glyphs.as_ptr(), glyphs.len() as u32, m.as_mut_ptr(), false);
+            m.into_iter().map(|m| m.advanceWidth as f32)
+        };
+        unsafe { regular.GetGlyphIndices(points.as_ptr(), points.len() as u32, glyphs.as_mut_ptr()).ok()? };
+        let extra = width(bold, &glyphs).zip(width(regular, &glyphs)).map(|(b, r)| (b - r) / em);
+        Some(extra.zip(&glyphs).map(|(extra, glyph)| (*glyph != 0).then_some(extra)).collect())
+    }
+}
+
+/// The file a face is in, as the system names it.
+fn file_key(face: &IDWriteFontFace) -> Option<Vec<u8>> {
+    unsafe {
+        let mut count = 1;
+        let mut file = None;
+        face.GetFiles(&mut count, Some(&mut file)).ok()?;
+        let (mut key, mut len) = (std::ptr::null_mut(), 0);
+        file?.GetReferenceKey(&mut key, &mut len).ok()?;
+        Some(std::slice::from_raw_parts(key as *const u8, len as usize).to_vec())
     }
 }
 
@@ -92,7 +129,7 @@ pub fn font(list: &'static str) -> Font {
     if let Some(font) = f.text.fonts.borrow().get(list) {
         return font.clone();
     }
-    let made = make_font(&f.dwrite, list).unwrap_or(Font { name: wide("Segoe UI"), fallback: None, ascent: 1.079, spacing: 1.33, strike: (0.25, 0.05) });
+    let made = make_font(&f.dwrite, list).unwrap_or(Font { name: wide("Segoe UI"), fallback: None, ascent: 1.079, spacing: 1.33, strike: (0.25, 0.05), one_file: None });
     f.text.fonts.borrow_mut().insert(list, made.clone());
     made
 }
@@ -112,10 +149,17 @@ fn make_font(dwrite: &IDWriteFactory2, list: &str) -> Option<Font> {
             there.as_bool().then_some((name, index))
         });
         let (name, index) = families.next()?;
-        let face = fonts.GetFontFamily(index).ok()?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()?;
+        let family = fonts.GetFontFamily(index).ok()?;
+        let of_weight = |weight| family.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok();
+        let face = of_weight(DWRITE_FONT_WEIGHT_NORMAL)?;
         let mut m = DWRITE_FONT_METRICS::default();
         face.GetMetrics(&mut m);
         let em = m.designUnitsPerEm as f32;
+        let bold = of_weight(DWRITE_FONT_WEIGHT_BOLD).filter(|b| b.GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE);
+        let one_file = match (face.CreateFontFace(), bold.map(|b| b.CreateFontFace())) {
+            (Ok(regular), Some(Ok(bold))) if file_key(&regular) == file_key(&bold) => Some(OneFile { regular, bold, em }),
+            _ => None,
+        };
 
         // The rest of the list, then whatever Windows would take: ☐ ☑ come from Segoe UI Symbol as outlines.
         let others: Vec<_> = families.collect();
@@ -130,6 +174,7 @@ fn make_font(dwrite: &IDWriteFactory2, list: &str) -> Option<Font> {
             fallback: builder.CreateFontFallback().ok(),
             ascent: m.ascent as f32 / em,
             strike: (m.strikethroughPosition as f32 / em, m.strikethroughThickness as f32 / em),
+            one_file,
             spacing: (m.ascent as f32 + m.descent as f32 + m.lineGap as f32) / em,
         })
     }

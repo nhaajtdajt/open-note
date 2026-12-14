@@ -8,6 +8,7 @@ use opennote_core::palette;
 use std::ops::Range;
 use windows::core::BOOL;
 use windows::Win32::Graphics::DirectWrite::*;
+use windows_core::Interface;
 
 /// How the text looks.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -91,6 +92,16 @@ pub(super) struct Layout {
     pub tops: Vec<f32>,
 }
 
+fn line_metrics(layout: &IDWriteTextLayout) -> Vec<DWRITE_LINE_METRICS> {
+    unsafe {
+        let mut n = 0;
+        let _ = layout.GetLineMetrics(None, &mut n);
+        let mut found = vec![DWRITE_LINE_METRICS::default(); n as usize];
+        let _ = layout.GetLineMetrics(Some(&mut found), &mut n);
+        found
+    }
+}
+
 impl Layout {
     pub fn new(look: Look) -> Layout {
         Layout { look, scale: 1.0, width: 0.0, embed_width: 0.0, epoch: 1, tops: vec![0.0] }
@@ -157,11 +168,9 @@ impl Layout {
                     let _ = layout.SetDrawingEffect(&factories().brush(self.look.color(tag)), r);
                 }
             }
+            self.space_as_wpf(line, layout);
             text.measure();
-            let mut n = 0;
-            let _ = text.layout.GetLineMetrics(None, &mut n);
-            let mut found = vec![DWRITE_LINE_METRICS::default(); n as usize];
-            let _ = text.layout.GetLineMetrics(Some(&mut found), &mut n);
+            let found = line_metrics(&text.layout);
             let (mut at, mut top) = (0, 0.0);
             let rows = found
                 .iter()
@@ -172,6 +181,44 @@ impl Layout {
                 })
                 .collect();
             Laid { text, rows }
+        }
+    }
+
+    /// WPF takes neighbors of one font file for one font: where regular and bold are in the same file (Segoe UI
+    /// Variable), all of them are spaced like the first in the row, until a tab, a slant or another font's character.
+    fn space_as_wpf(&self, line: &Line, layout: &IDWriteTextLayout) {
+        let mut styles = vec![(false, false); line.text.len()];
+        for (range, s) in line.pieces() {
+            styles[range].fill((s.bold, s.italic));
+        }
+        if styles.iter().all(|s| s.0) || !styles.iter().any(|s| s.0) {
+            return;
+        }
+        let Some(extra) = font(self.look.text.fonts).bold_extra(&line.text) else { return };
+        let Ok(layout) = layout.cast::<IDWriteTextLayout1>() else { return };
+        let mut row = 0;
+        while row < styles.len() {
+            let mut first: Option<(bool, bool)> = None;
+            for i in row..styles.len() {
+                let (bold, italic) = styles[i];
+                let Some(extra) = extra[i].filter(|_| line.text[i] != b'\t' as u16) else {
+                    first = None;
+                    continue;
+                };
+                let as_bold = first.filter(|f| f.1 == italic).unwrap_or((bold, italic));
+                first = Some(as_bold);
+                let more = match (bold, as_bold.0) {
+                    (true, false) => -extra,
+                    (false, true) => extra,
+                    _ => 0.0,
+                };
+                let _ = unsafe { layout.SetCharacterSpacing(0.0, more * self.look.text.size, 0.0, text_range(i..i + 1)) };
+            }
+            let mut ends = line_metrics(&layout).into_iter().scan(0, |end, m| {
+                *end += m.length as usize;
+                Some(*end)
+            });
+            row = ends.find(|end| *end > row).unwrap_or(usize::MAX);
         }
     }
 
