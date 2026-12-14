@@ -145,6 +145,7 @@ pub(crate) struct Win {
     mouse_inside: Cell<bool>,
     captured: Cell<bool>,
     active: Cell<bool>,
+    focused: Cell<bool>,
     cursor: Cell<Cursor>,
     next_cursor: Cell<Cursor>,
     ime_at: Cell<Rect>,
@@ -549,6 +550,16 @@ impl Ui {
         if !self.app_active.replace(true) {
             self.push(Job::Event(WinId::NONE, Event::AppActive(true)));
         }
+        self.pretend_focus(id);
+    }
+
+    fn pretend_focus(&self, id: WinId) {
+        let all: Vec<_> = self.windows.borrow().iter().map(|(h, w)| (WinId(*h), w.clone())).collect();
+        for (other, w) in all {
+            if w.focused.replace(other == id) != (other == id) {
+                other.invalidate();
+            }
+        }
     }
 }
 
@@ -679,6 +690,7 @@ impl WindowSpec<'_> {
             mouse_inside: Cell::new(false),
             captured: Cell::new(false),
             active: Cell::new(false),
+            focused: Cell::new(false),
             cursor: Cell::default(),
             next_cursor: Cell::default(),
             ime_at: Cell::default(),
@@ -916,6 +928,22 @@ impl WinId {
         self.get().is_some_and(|w| w.active.get())
     }
 
+    /// Gives a nonactivating popup the keyboard without bringing another window to the foreground.
+    pub fn focus(self) {
+        let Some(w) = self.get() else { return };
+        if w.show_waits.get() {
+            return ui().push(Job::Outside(Box::new(move || self.focus())));
+        }
+        if input::testing() {
+            return ui().pretend_focus(self);
+        }
+        let _ = unsafe { SetFocus(Some(self.hwnd())) };
+    }
+
+    pub fn has_focus(self) -> bool {
+        self.get().is_some_and(|w| w.focused.get())
+    }
+
     pub fn set_topmost(self, on: bool) {
         let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
         let _ = unsafe { SetWindowPos(self.hwnd(), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
@@ -931,6 +959,14 @@ impl WinId {
     /// Paint it again soon.
     pub fn invalidate(self) {
         self.changed(None);
+    }
+
+    /// Keeps drawing after the app has let go of its view, until the window destroys itself.
+    pub fn set_painter(self, paint: impl Fn(&Canvas) + 'static) {
+        if let Some(win) = self.get() {
+            *win.painter.borrow_mut() = Some(Rc::new(paint));
+        }
+        self.invalidate();
     }
 
     /// Only this part changed (a blinking caret).
@@ -1127,6 +1163,11 @@ impl Ui {
                 }
                 id.invalidate();
                 self.dispatch(id, Event::ScaleChanged);
+                done
+            }
+            WM_SETFOCUS | WM_KILLFOCUS => {
+                win.focused.set(msg == WM_SETFOCUS);
+                id.invalidate();
                 done
             }
             WM_ACTIVATE => {
