@@ -4,6 +4,7 @@ pub mod data;
 pub mod editor;
 pub mod event;
 pub mod gfx;
+pub mod menu;
 pub mod run;
 pub mod time;
 pub mod tooltip;
