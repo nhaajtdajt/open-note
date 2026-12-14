@@ -7,6 +7,7 @@ use windows::core::{Result, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{FILETIME, LRESULT, SYSTEMTIME};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -19,6 +20,11 @@ pub fn client_area_animation() -> bool {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), Default::default());
     }
     on.as_bool()
+}
+
+/// How long Windows waits for a second click (GetDoubleClickTime).
+pub fn double_click_ms() -> u32 {
+    unsafe { GetDoubleClickTime() }
 }
 
 // ---------- Dates ----------

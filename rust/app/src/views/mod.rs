@@ -6,6 +6,7 @@ pub mod archive_bin_window;
 pub mod attachment_view;
 pub mod help_window;
 pub mod language_pick_window;
+pub mod note_window;
 pub mod notes_list_window;
 pub mod pick_notes_window;
 pub mod picture_view;
