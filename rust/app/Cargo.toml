@@ -1,0 +1,18 @@
+[package]
+name = "opennote-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "OpenNote"
+path = "src/main.rs"
+
+[[bin]]
+name = "opennote-ai"
+path = "src/bin/opennote-ai.rs"
+
+[dependencies]
+opennote-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Imaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dxgi_Common", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_HiDpi"] }
