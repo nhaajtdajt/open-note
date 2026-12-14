@@ -423,7 +423,10 @@ fn caret_costs_little(note: WinId) {
     wait(1200);
     let blinks = app(|a| a.paints);
     assert!((1..=4).contains(&blinks), "{blinks} paints");
-    app(|a| a.form.activate());
+    app(|a| {
+        a.name.editor.set_focus(false); // its caret would blink instead
+        a.form.activate();
+    });
     run::pump();
     wait(700); // the last blink that was asked for
     app(|a| a.paints = 0);
