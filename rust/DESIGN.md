@@ -27,7 +27,7 @@ rust/
                                 popup menus, tooltips, widgets, and editor/ (the rich text editor). Knows nothing about notes' files.
   app/       opennote-app       the app itself
     src/main.rs             = Program.cs (bin OpenNote.exe, windows subsystem)
-    src/bin/opennote-ai.rs  the console command (bin opennote-ai.exe): only the pipe client, no UI code
+    src/opennote_ai.rs  the console command (bin opennote-ai.exe): only the pipe client, no UI code
     src/app.rs              = App.xaml.cs: the App struct, startup, shutdown
     src/note_manager.rs     = Services/NoteManager.cs
     src/views/              one file (or folder) per C# view
