@@ -132,6 +132,9 @@ public sealed class NoteStore(string directory)
                 if (n.Handwriting == true)
                     n.Font = NoteFont.Hand; // notes from before fonts were selectable
                 n.Handwriting = null;
+                // Numbers too big to be one (a hand edit such as 1e999) can't be written back: every later save would fail.
+                n.Opacity = double.IsFinite(n.Opacity) ? n.Opacity : new Note().Opacity;
+                n.FontSize = double.IsFinite(n.FontSize) ? n.FontSize : new Note().FontSize;
                 if (data.Version < 2)
                     n.Text = InlineMarkup.FromVersion1(n.Text);
             }

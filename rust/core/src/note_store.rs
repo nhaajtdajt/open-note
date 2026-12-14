@@ -117,6 +117,10 @@ fn try_read(path: &Path) -> Result<Option<StoreData>, FileError> {
             n.font = NoteFont::Hand; // notes from before fonts were selectable
         }
         n.handwriting = OldFlag(None);
+        // Numbers too big to be one (a hand edit such as 1e999) can't be written back: every later save would fail.
+        let usual = crate::Note::default();
+        n.opacity = if n.opacity.is_finite() { n.opacity } else { usual.opacity };
+        n.font_size = if n.font_size.is_finite() { n.font_size } else { usual.font_size };
         if data.version < 2 {
             n.text = inline_markup::from_version_1(&n.text);
         }

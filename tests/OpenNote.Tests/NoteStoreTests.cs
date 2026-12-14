@@ -161,12 +161,25 @@ public sealed class NoteStoreTests : IDisposable
     }
 
     [Fact]
+    public void NumbersTooBigToWrite_AreReplaced_SoSavingKeepsWorking()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "notes.json"), """{ "version": 2, "notes": [{ "text": "x", "opacity": 1e999, "fontSize": -1e999 }] }""");
+        var store = new NoteStore(_dir);
+        var data = store.Load();
+        Assert.Equal((0.9, 14), (data.Notes[0].Opacity, data.Notes[0].FontSize));
+        store.Save(data);
+        Assert.Equal("x", new NoteStore(_dir).Load().Notes[0].Text);
+    }
+
+    [Fact]
     public void Settings_WithNullsInLists_LoadAndBuildTheAiChecker()
     {
         Directory.CreateDirectory(_dir);
-        File.WriteAllText(AppSettings.PathIn(_dir), """{ "aiServices": [null, { "baseUrl": "https://x", "models": [null, "m"] }], "geminiApiKeys": [null, "k"], "geminiModels": [null] }""");
+        File.WriteAllText(AppSettings.PathIn(_dir), """{ "aiServices": [null, { "baseUrl": "https://x", "models": [null, "m"] }], "geminiApiKeys": [null, "k"], "geminiModels": [null], "defaultOpacity": 1e999, "defaultFontSize": -1e999 }""");
         var s = AppSettings.Load(_dir, out var error);
         Assert.Null(error);
+        Assert.Equal((0.9, 14), (s.DefaultOpacity, s.DefaultFontSize));
         Assert.Equal(["m"], Assert.Single(s.AiServices).Models);
         Assert.Equal(["k"], s.GeminiApiKeys);
         Assert.Equal(new AppSettings().GeminiModels, s.GeminiModels);

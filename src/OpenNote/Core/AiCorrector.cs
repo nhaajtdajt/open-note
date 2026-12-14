@@ -170,6 +170,11 @@ public sealed class AiCorrector
                         using (request)
                             response = await Client.SendAsync(request, cancel).ConfigureAwait(false);
                     }
+                    catch (NotSupportedException)
+                    {
+                        failures.Add($"{provider.Name} key {keyIndex + 1}: the key or address in settings.json isn't valid"); // not http:// or https://
+                        goto nextModel;
+                    }
                     catch (HttpRequestException)
                     {
                         failures.Add($"{provider.Name} {model}: no connection");
@@ -296,7 +301,7 @@ public sealed class AiCorrector
                 Field("comment"),
                 Translated: Field("mode").Equals("translate", StringComparison.OrdinalIgnoreCase));
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or ArgumentException) // Argument: the same field twice
         {
             throw new AiException("unreadable answer");
         }

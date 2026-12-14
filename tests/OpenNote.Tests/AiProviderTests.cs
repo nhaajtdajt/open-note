@@ -166,4 +166,13 @@ public class AiProviderTests
         Assert.False(new AppSettings().CreateAiCorrector().IsConfigured || Environment.GetEnvironmentVariable("OPENCODE_API_KEY") is not null
             || Environment.GetEnvironmentVariable("GEMINI_API_KEY") is not null);
     }
+
+    [Fact]
+    public async Task AddressWithoutHttps_AndAnAnswerWithAFieldTwice_AreFailures_NotCrashes()
+    {
+        using var client = new HttpClient();
+        var bad = new AiCorrector([new AiProvider("Mine", AiProvider.ApiStyle.OpenAiChat, "ftp://example.invalid/v1", ["k"], ["m"])], client);
+        Assert.Contains("isn't valid", (await Assert.ThrowsAsync<AiException>(() => bad.CorrectAsync("x"))).Message);
+        Assert.Throws<AiException>(() => AiCorrector.Parse(AiProvider.ApiStyle.OpenAiChat, ChatBody("""{"minimal":"a","minimal":"b"}""")));
+    }
 }

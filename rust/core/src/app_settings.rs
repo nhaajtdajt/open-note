@@ -345,6 +345,14 @@ fn read(path: &Path) -> Result<AppSettings, ReadError> {
     }
     loaded.ai_services.iter_mut().for_each(|service| drop_blanks(&mut service.models));
     drop_blanks(&mut loaded.gemini_api_keys);
+    // Numbers too big to be one (1e999) can't be written back, so no setting could be changed any more.
+    let usual = AppSettings::default();
+    if !loaded.default_opacity.is_finite() {
+        loaded.default_opacity = usual.default_opacity;
+    }
+    if !loaded.default_font_size.is_finite() {
+        loaded.default_font_size = usual.default_font_size;
+    }
     drop_blanks(&mut loaded.gemini_models);
     if loaded.gemini_models.is_empty() || loaded.gemini_models == OLD_DEFAULT_GEMINI_MODELS {
         loaded.gemini_models = GEMINI_MODELS.map(str::to_owned).into(); // a hand-made list is kept as it is

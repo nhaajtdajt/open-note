@@ -250,6 +250,11 @@ public sealed class AppSettings
         loaded.AiServices = (loaded.AiServices ?? []).Where(x => x is not null).ToList();
         foreach (var service in loaded.AiServices)
             service.Models = NoBlanks(service.Models);
+        // Numbers too big to be one (1e999) can't be written back, so no setting could be changed any more.
+        if (!double.IsFinite(loaded.DefaultOpacity))
+            loaded.DefaultOpacity = new AppSettings().DefaultOpacity;
+        if (!double.IsFinite(loaded.DefaultFontSize))
+            loaded.DefaultFontSize = new AppSettings().DefaultFontSize;
         loaded.GeminiApiKeys = NoBlanks(loaded.GeminiApiKeys);
         loaded.GeminiModels = NoBlanks(loaded.GeminiModels);
         if (loaded.GeminiModels is null or { Count: 0 } || loaded.GeminiModels.SequenceEqual(OldDefaultGeminiModels))

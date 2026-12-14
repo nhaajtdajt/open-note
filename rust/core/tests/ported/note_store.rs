@@ -147,11 +147,12 @@ fn corrupt_file_without_backup_loads_empty_but_keeps_the_file() {
 #[test]
 fn settings_with_nulls_in_lists_load_and_build_the_ai_checker() {
     let dir = Folder::new();
-    let json = r#"{ "aiServices": [null, { "baseUrl": "https://x", "models": [null, "m"] }], "geminiApiKeys": [null, "k"], "geminiModels": [null] }"#;
+    let json = r#"{ "aiServices": [null, { "baseUrl": "https://x", "models": [null, "m"] }], "geminiApiKeys": [null, "k"], "geminiModels": [null], "defaultOpacity": 1e999, "defaultFontSize": -1e999 }"#;
     fs::write(AppSettings::path_in(&dir.0), json).unwrap();
     let (s, error) = AppSettings::load(&dir.0);
     assert_eq!(error, None);
     assert_eq!(s.ai_services.len(), 1);
+    assert_eq!((s.default_opacity, s.default_font_size), (0.9, 14.0));
     assert_eq!(s.ai_services[0].models, ["m"]);
     assert_eq!(s.gemini_api_keys, ["k"]);
     assert_eq!(s.gemini_models, AppSettings::default().gemini_models);
@@ -276,4 +277,15 @@ fn settings_update_never_overwrites_a_broken_file() {
     let (mut settings, _) = AppSettings::load(&dir.0);
     assert!(settings.update(&dir.0, |s| s.auto_start_configured = true).is_some());
     assert!(fs::read_to_string(AppSettings::path_in(&dir.0)).unwrap().contains("\"k1\""));
+}
+
+#[test]
+fn numbers_too_big_to_write_are_replaced_so_saving_keeps_working() {
+    let dir = Folder::new();
+    fs::create_dir_all(&dir.0).unwrap();
+    fs::write(dir.0.join("notes.json"), r#"{ "version": 2, "notes": [{ "text": "x", "opacity": 1e999, "fontSize": -1e999 }] }"#).unwrap();
+    let data = load(&dir);
+    assert_eq!((data.notes[0].opacity, data.notes[0].font_size), (0.9, 14.0));
+    NoteStore::new(&dir.0).save(&data).unwrap();
+    assert_eq!(load(&dir).notes[0].text, "x");
 }
