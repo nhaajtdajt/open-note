@@ -530,6 +530,11 @@ impl Application for App {
             None => self.notes.paint(win, c),
         }
     }
+
+    /// Never lose notes to a bug: save what we have and keep running (error.log has the details).
+    fn panicked(&mut self) {
+        let _ = self.notes.try_save();
+    }
 }
 
 // ---------- AI agents on this PC (Services/AgentServer.cs) ----------
