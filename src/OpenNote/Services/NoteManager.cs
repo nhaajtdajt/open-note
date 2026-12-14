@@ -93,6 +93,8 @@ internal sealed class NoteManager
         NoteTabs.Merge(_data, front, host);
         TakePlace(host, front);
         OpenWindow(front, activate: true);
+        front.Width = Math.Max(front.Width, _windows[front.Id].WidthForTabs(Tabs(front).Count)); // room for the titles
+        _windows[front.Id].MoveToSavedPlace();
         _windows[front.Id].UpdateTabs();
         if (_windows.TryGetValue(host.Id, out var old))
             _windows[front.Id].Land(old.LeaveFront);
@@ -200,7 +202,7 @@ internal sealed class NoteManager
     /// The current "what's new" note. Change it (and <see cref="WhatsNewText"/>) for a release
     /// that should tell people what changed; settings.json remembers the last one shown.
     /// </summary>
-    public const string WhatsNewId = "flower";
+    public const string WhatsNewId = "tabs";
 
     /// <summary>Once after an update: what changed, in a bigger note in the middle of the screen.</summary>
     public void CreateWhatsNewNote() =>
@@ -573,12 +575,10 @@ internal sealed class NoteManager
 
     string WhatsNewText() =>
         $"""
-        {Ui.T("This is the flower version. What's new:")}
-        • {Ui.T("AI agents (Claude Code, Codex, Cursor…) can now read your notes and write new ones for you: {0} → AI agents", Settings.HelpHotkey)}
-        • {Ui.T("Text color: select text, then Ctrl+H or right-click → Text color")}
-        • {Ui.T("Save a note as a file (⋯ → Save as file…): .txt for just the text, or .onote to open it again in Open Note with its colors and pictures, on any PC")}
-        • {Ui.T("Flowers: click the ☆ of a note to mark it with a flower")}
-        • {Ui.T("A new look for the flower version, and a little letter hidden in {0}", Settings.HelpHotkey)}
+        • {Ui.T("Tabs: hold a note over another and let go. Each keeps its own title, color and mark; drag a tab out to take it back")}
+        • {Ui.T("Voice: Ctrl+Shift+R records into the note, with a player to listen again")}
+        • {Ui.T("Videos: drop a video file on a note and play it right there")}
+        • {Ui.T("Strikethrough for any text: select it, then Ctrl+Shift+X")}
 
         {Ui.T("You can delete this note: it won't come back.")}
         """.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");

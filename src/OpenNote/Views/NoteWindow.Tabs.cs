@@ -21,7 +21,8 @@ namespace OpenNote.Views;
 /// </summary>
 internal partial class NoteWindow
 {
-    const double TabMin = 54, TabMax = 132, Grip = 26; // Grip: header always left free to grab the window
+    const double TabMin = 52, TabMax = 150, Grip = 20; // Grip: header always left free to grab the window
+    const double ActiveShare = 1.6;                    // the front tab shows more of its title
     const int DwellMs = 180, AbsorbMs = 230;
 
     string _tabsShown = "";
@@ -34,9 +35,10 @@ internal partial class NoteWindow
     {
         var tabs = _manager.Tabs(Note);
         bool grouped = tabs.Count > 1;
-        double room = Header.ActualWidth - 14 - (MenuButton.ActualWidth > 0 ? MenuButton.ActualWidth : 26) - Grip;
-        double width = Math.Floor(Math.Clamp(room / Math.Max(1, tabs.Count), TabMin, TabMax));
-        var state = !grouped ? "" : $"{width}|{Note.FontSize}|{Note.Font}|" + string.Join('|', tabs.Select(n => $"{n.Id}{TabTitle(n)}{n.IsImportant}{n.Mark}{n.Color}{n.IsLocked}"));
+        double room = Header.ActualWidth - 11 - 26 - Grip; // 26: the menu button
+        double width = Math.Floor(Math.Clamp(room / (tabs.Count - 1 + ActiveShare), TabMin, TabMax));
+        double front = Math.Floor(Math.Clamp(room - width * (tabs.Count - 1), width, TabMax));
+        var state = !grouped ? "" : $"{width}|{front}|{Note.FontSize}|{Note.Font}|" + string.Join('|', tabs.Select(n => $"{n.Id}{TabTitle(n)}{n.IsImportant}{n.Mark}{n.Color}{n.IsLocked}"));
         if (state == _tabsShown)
             return;
         _tabsShown = state;
@@ -49,7 +51,7 @@ internal partial class NoteWindow
         if (!grouped)
             return;
         foreach (var note in tabs)
-            TabStrip.Children.Add(MakeTab(note, width));
+            TabStrip.Children.Add(MakeTab(note, note == Note ? front : width));
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => (ActiveTab as FrameworkElement)?.BringIntoView());
     }
 
@@ -70,8 +72,8 @@ internal partial class NoteWindow
         {
             Text = (note.IsLocked ? " " : "") + TabTitle(note), Foreground = ink, Opacity = active ? 0.95 : 0.68,
             FontFamily = new FontFamily(TitleText.FontFamily.Source + ", Segoe Fluent Icons, Segoe MDL2 Assets"),
-            FontSize = Math.Min(TitleText.FontSize, 13), FontWeight = active ? FontWeights.Bold : FontWeights.Normal,
-            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0),
+            FontSize = Math.Min(TitleText.FontSize, 12), FontWeight = active ? FontWeights.Bold : FontWeights.Normal,
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 1, 0),
         };
         var mark = MarkIcon(note, ink);
         var close = new TextBlock
@@ -82,7 +84,7 @@ internal partial class NoteWindow
         var closeSpot = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(4), Background = Brushes.Transparent, Child = close, ToolTip = Ui.T("Close note (Ctrl+W)") };
         closeSpot.MouseEnter += (_, _) => closeSpot.Background = Brush(0x22, Palette.Ink(note.Color));
         closeSpot.MouseLeave += (_, _) => closeSpot.Background = Brushes.Transparent;
-        var markSpot = new Border { Width = 18, Height = 20, Background = Brushes.Transparent, Child = mark, ToolTip = Ui.T(note.IsImportant ? "Important. Click to change or remove the mark (Ctrl+Shift+S)" : "Mark as important with a star or a flower (Ctrl+Shift+S)") };
+        var markSpot = new Border { Width = 17, Height = 20, Background = Brushes.Transparent, Child = mark, ToolTip = Ui.T(note.IsImportant ? "Important. Click to change or remove the mark (Ctrl+Shift+S)" : "Mark as important with a star or a flower (Ctrl+Shift+S)") };
 
         // Title, then the mark. With the mouse over it the tab also offers its ×.
         var content = new DockPanel { LastChildFill = true };
@@ -90,7 +92,7 @@ internal partial class NoteWindow
         DockPanel.SetDock(markSpot, Dock.Right);
         closeSpot.Visibility = Visibility.Collapsed;
         closeSpot.Margin = new Thickness(0, 0, 4, 0);
-        markSpot.Margin = new Thickness(0, 0, 4, 0);
+        markSpot.Margin = new Thickness(0, 0, 3, 0);
         markSpot.Visibility = note.IsImportant ? Visibility.Visible : Visibility.Collapsed;
         content.Children.Add(closeSpot);
         content.Children.Add(markSpot);
@@ -105,9 +107,9 @@ internal partial class NoteWindow
         {
             tab.Background = hot;
             closeSpot.Visibility = Visibility.Visible;
-            if (active && width >= 74)
+            if (active && width >= 88)
                 markSpot.Visibility = Visibility.Visible;
-            else if (width < 74)
+            else if (width < 88)
                 markSpot.Visibility = Visibility.Collapsed; // a narrow tab swaps its mark for the ×
         };
         tab.MouseLeave += (_, _) =>
@@ -223,18 +225,38 @@ internal partial class NoteWindow
             return;
         }
         // The tab follows the mouse; past the middle of a neighbour the two trade places.
-        int index = TabStrip.Children.IndexOf(tab), want = (int)Math.Clamp(at.X / (tab.ActualWidth + 2), 0, TabStrip.Children.Count - 1);
+        int index = TabStrip.Children.IndexOf(tab), want = PlaceAt(at.X);
         if (want != index)
         {
+            double before = tab.TranslatePoint(default, TabStrip).X - (tab.RenderTransform as TranslateTransform)?.X ?? 0;
             TabStrip.Children.RemoveAt(index);
             TabStrip.Children.Insert(want, tab);
+            TabStrip.UpdateLayout();
             _manager.MoveTab(note, want);
-            tab.CaptureMouse();
+            tab.CaptureMouse(); // moving it in the strip let go of the mouse
             _tabHeld = true;
-            _tabPress.X += (want - index) * (tab.ActualWidth + 2);
+            _tabPress.X += tab.TranslatePoint(default, TabStrip).X - ((tab.RenderTransform as TranslateTransform)?.X ?? 0) - before;
         }
         tab.RenderTransform = new TranslateTransform(at.X - _tabPress.X, 0);
     }
+
+    /// <summary>The place in the strip of the tab at this x.</summary>
+    int PlaceAt(double x)
+    {
+        double edge = 0;
+        int i = 0;
+        foreach (FrameworkElement t in TabStrip.Children)
+        {
+            edge += t.ActualWidth + t.Margin.Right;
+            if (x < edge || i == TabStrip.Children.Count - 1)
+                break;
+            i++;
+        }
+        return i;
+    }
+
+    /// <summary>Width, in pixels, for this many tabs to show their titles (up to four; more get narrower).</summary>
+    internal int WidthForTabs(int count) => (int)((24 + 57 + 78 * Math.Min(count, 4)) * PixelsPerDip);
 
     void Tab_Up(object sender, MouseButtonEventArgs e)
     {
@@ -274,6 +296,7 @@ internal partial class NoteWindow
         FinishRecording(keep: true);
         StopMedia();
         Hide();
+        FadeTo(DropCover, 0, animate: false);
         Squeeze.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         Squeeze.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         (Squeeze.ScaleX, Squeeze.ScaleY) = (1, 1);

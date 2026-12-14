@@ -32,6 +32,7 @@ public class RichTextTests
     [InlineData("tab\there and C:\\Users\\path")]
     [InlineData("**bold** and *italic* and ***both*** 2\\*3")]
     [InlineData("{red}red **bold**{/} and {blue}*blue*{/}")]
+    [InlineData("{s}gone {red}red{/}{/s} stays\r\n☑ done {s}and struck{/s}")]
     public void LoadThenSave_GivesBackTheSameText(string text) =>
         Assert.Equal(text, OnSta(() =>
         {
@@ -50,6 +51,28 @@ public class RichTextTests
             new TextRange(RichText.PositionAt(p, 4), RichText.PositionAt(p, 9)).ApplyPropertyValue(TextElement.FontWeightProperty, FontWeights.Bold);
             new TextRange(RichText.PositionAt(p, 13), RichText.PositionAt(p, 16)).ApplyPropertyValue(TextElement.FontStyleProperty, FontStyles.Italic);
             return RichText.Save(doc);
+        }));
+
+    [Fact]
+    public void Strikethrough_SurvivesTicking_AndTheTickedLineIsNeverSaved() =>
+        Assert.Equal(("☑ a {s}b{/s} c", "☐ a {s}b{/s} c", "☐ a {s}b{/s} c"), OnSta(() =>
+        {
+            var doc = new FlowDocument();
+            RichText.Load(doc, "☐ a {s}b{/s} c");
+            var p = (Paragraph)doc.Blocks.FirstBlock;
+            void Box(char box)
+            {
+                new TextRange(RichText.PositionAt(p, 0), RichText.PositionAt(p, 1)).Text = box.ToString();
+                RichText.MarkDoneItems(p);
+            }
+            Box('☑');
+            var ticked = RichText.Save(doc);
+            Assert.All(p.Inlines.OfType<Run>().Where(r => !r.Text.Contains('☑')), r => Assert.NotEmpty(r.TextDecorations));
+            Box('☐');
+            var open = RichText.Save(doc);
+            // Pasting takes any strikethrough (Word's), but not the one a ticked box draws.
+            var pasted = string.Concat(Core.InlineMarkup.Write(RichText.Spans(doc)));
+            return (ticked, open, pasted);
         }));
 
     [Fact]

@@ -89,7 +89,7 @@
         </StackPanel>
 
         <!-- Page 1: two columns of shortcuts -->
-        <Grid x:Name="KeysPage" Margin="196,196,58,0" VerticalAlignment="Top">
+        <Grid x:Name="KeysPage" Margin="196,150,58,0" VerticalAlignment="Top">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="18" />
@@ -145,7 +145,7 @@
         </StackPanel>
 
         <!-- One line of tips (shortcuts page), then how to close -->
-        <TextBlock x:Name="Tips" Margin="196,432,72,0" VerticalAlignment="Top" TextWrapping="Wrap"
+        <TextBlock x:Name="Tips" Margin="196,448,72,0" VerticalAlignment="Top" TextWrapping="Wrap"
                    FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13.5" Foreground="#FF3A3128" LineHeight="19" />
         <!-- A word from the author, in the empty space above the closing hint (filled in by Fill). -->
         <TextBlock x:Name="Feedback" Margin="196,0,216,92" HorizontalAlignment="Left" VerticalAlignment="Bottom" TextWrapping="Wrap"

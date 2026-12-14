@@ -190,7 +190,7 @@ internal partial class HelpWindow : Window
         AnywhereHeading.Text = Ui.T("Anywhere");
         InNoteHeading.Text = Ui.T("In a note");
         // Word joiners keep the shortcut on one line.
-        Tips.Text = Ui.T("Drag a note by its top bar · throw it on the bin to archive · ☆ marks it important · with {0} on, notes turn see-through while you use other apps; click one to bring them back.",
+        Tips.Text = Ui.T("Drag a note by its top bar · hold it over another note to make it a tab there · throw it on the bin to archive · ☆ marks it important · with {0} on, notes turn see-through while you use other apps; click one to bring them back.",
             s.FadeHotkey.Replace("+", "⁠+⁠"));
         // The address stands out in the headings' olive.
         var feedback = Ui.T("If you have any thoughts or feedback, I'd love to hear from you at {0}, call me Gem or NhatDat <3").Split("{0}");
@@ -221,10 +221,13 @@ internal partial class HelpWindow : Window
         [
             ("Ctrl+B / I", Ui.T("Bold / italic")),
             ("Ctrl+H", Ui.T("Text color")),
+            ("Ctrl+Shift+X", Ui.T("Strikethrough")),
             ("/-   />", Ui.T("Bullet / checkbox")),
             ("Ctrl+ = / -", Ui.T("Text size")),
             ("Ctrl+G", Ui.T("Check or translate (AI)")),
             ("Ctrl+R", Ui.T("Read aloud")),
+            ("Ctrl+Shift+R", Ui.T("Record voice")),
+            ("Ctrl+Tab", Ui.T("Next tab")),
             ("Ctrl+Shift+S", Ui.T("Star: important")),
             ("Ctrl+W", Ui.T("Close the note")),
             ("Ctrl+D", Ui.T("Archive the note")),
