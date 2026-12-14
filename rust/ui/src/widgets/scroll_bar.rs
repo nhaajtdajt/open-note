@@ -162,7 +162,8 @@ impl ScrollBar {
             BarLook::Thin(ink) => {
                 if self.max() > 0.0 {
                     // The track is 8 wide less 2 at the right; the thumb is 4 wide in its middle.
-                    let r = if self.horizontal { Rect::new(thumb.x, self.rect.y + 1.0, thumb.w, 4.0) } else { Rect::new(self.rect.x + 1.0, thumb.y, 4.0, thumb.h) };
+                    let side = c.snap((c.snap(6.0) - 4.0) / 2.0);
+                    let r = if self.horizontal { Rect::new(thumb.x, self.rect.y + side, thumb.w, 4.0) } else { Rect::new(self.rect.x + side, thumb.y, 4.0, thumb.h) };
                     c.fill_round(r.snap(c.scale()), 2.0, ink.fade(if held || self.hot == Part::Thumb { 0.5 } else { 0.28 }));
                 }
             }

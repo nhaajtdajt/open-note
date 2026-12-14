@@ -84,6 +84,8 @@ pub(super) struct Layout {
     pub look: Look,
     pub scale: f32,
     pub width: f32,
+    /// What attachments may fill: the same with and without a scroll bar, so they don't change size for one.
+    pub embed_width: f32,
     pub epoch: u32,
     /// Top of every line, and the bottom of the last.
     pub tops: Vec<f32>,
@@ -91,7 +93,7 @@ pub(super) struct Layout {
 
 impl Layout {
     pub fn new(look: Look) -> Layout {
-        Layout { look, scale: 1.0, width: 0.0, epoch: 1, tops: vec![0.0] }
+        Layout { look, scale: 1.0, width: 0.0, embed_width: 0.0, epoch: 1, tops: vec![0.0] }
     }
 
     pub fn height(&self) -> f32 {
@@ -128,7 +130,7 @@ impl Layout {
     fn lay(&self, line: &mut Line, width: f32) {
         if let Some(embed) = &line.embed {
             // The row follows the attachment (WPF's MaxHeight stacking), which has a margin of 3 above and below.
-            let height = (embed.borrow().size(width, self.scale).h + 6.0).max(self.look.text.height());
+            let height = (embed.borrow().size(self.embed_width, self.scale).h + 6.0).max(self.look.text.height());
             line.cache = Cache { epoch: self.epoch, width, single: None, height, laid: None };
             return;
         }
@@ -151,15 +153,9 @@ impl Layout {
                 if s.italic {
                     let _ = layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, r);
                 }
-                if s.strike {
-                    let _ = layout.SetStrikethrough(true, r);
-                }
                 if let Some(tag) = s.color {
                     let _ = layout.SetDrawingEffect(&factories().brush(self.look.color(tag)), r);
                 }
-            }
-            if let Some(done) = line.done_part() {
-                let _ = layout.SetStrikethrough(true, text_range(done));
             }
             text.measure();
             let mut n = 0;
@@ -209,7 +205,7 @@ impl Layout {
     /// An attachment's box, from the top left corner of the text.
     pub fn embed_box(&self, doc: &Document, line: usize) -> Option<Rect> {
         let l = doc.line(line);
-        let size = l.embed.as_ref()?.borrow().size(self.area(l), self.scale);
+        let size = l.embed.as_ref()?.borrow().size(self.embed_width, self.scale);
         Some(Rect::new(self.indent(l), self.tops[line] + 3.0, size.w, size.h))
     }
 
@@ -326,6 +322,29 @@ impl Layout {
                         boxes.push(Rect::new(indent + left.min(right), top + row.top, (right - left).abs() + if breaks { mark } else { 0.0 }, row.height));
         }
         boxes
+    }
+
+    /// The lines through struck text and ticked items of a line, with their colors, each standing on the
+    /// baseline: draw it `strike` em higher. DirectWrite would put them half their thickness lower than WPF.
+    pub fn strikes(&self, doc: &mut Document, line: usize) -> Vec<(Rect, Color)> {
+        let l = doc.line(line);
+        let done = l.done_part().unwrap_or(0..0);
+        let mut struck = vec![];
+        for (r, s) in l.pieces() {
+            let color = s.color.map_or(self.look.ink, |tag| self.look.color(tag));
+            let r = if s.strike { r } else { r.start.max(done.start)..r.end.min(done.end) };
+            if r.start < r.end {
+                struck.push((r, color));
+            }
+        }
+        let thick = font(self.look.text.fonts).strike.1 * self.look.text.size;
+        let mut lines = vec![];
+        for (range, color) in struck {
+            for b in self.boxes(doc, line, range, false) {
+                lines.push((Rect::new(b.x, b.y + self.baseline(b.h), b.w, thick), color));
+            }
+        }
+        lines
     }
 
     /// Where the text of a line is drawn.

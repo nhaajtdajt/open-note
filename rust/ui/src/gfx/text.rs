@@ -69,6 +69,8 @@ pub struct Font {
     /// Per em: top of the line to the baseline, and the whole line.
     pub ascent: f32,
     pub spacing: f32,
+    /// Per em: the middle of a line through the text, above the baseline, and how thick it is.
+    pub strike: (f32, f32),
 }
 
 impl Font {
@@ -90,7 +92,7 @@ pub fn font(list: &'static str) -> Font {
     if let Some(font) = f.text.fonts.borrow().get(list) {
         return font.clone();
     }
-    let made = make_font(&f.dwrite, list).unwrap_or(Font { name: wide("Segoe UI"), fallback: None, ascent: 1.079, spacing: 1.33 });
+    let made = make_font(&f.dwrite, list).unwrap_or(Font { name: wide("Segoe UI"), fallback: None, ascent: 1.079, spacing: 1.33, strike: (0.25, 0.05) });
     f.text.fonts.borrow_mut().insert(list, made.clone());
     made
 }
@@ -127,6 +129,7 @@ fn make_font(dwrite: &IDWriteFactory2, list: &str) -> Option<Font> {
             name,
             fallback: builder.CreateFontFallback().ok(),
             ascent: m.ascent as f32 / em,
+            strike: (m.strikethroughPosition as f32 / em, m.strikethroughThickness as f32 / em),
             spacing: (m.ascent as f32 + m.descent as f32 + m.lineGap as f32) / em,
         })
     }

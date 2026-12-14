@@ -34,6 +34,11 @@ impl Editor {
             if let Some(laid) = self.layout.laid(&mut self.doc, i) {
                 c.text(&laid.text, at, look.ink);
             }
+            for (r, color) in self.layout.strikes(&mut self.doc, i) {
+                let r = self.on_window(r);
+                let up = gfx::font(look.text.fonts).strike.0 * look.text.size + r.h / 2.0;
+                c.fill_rect(Rect::new(r.x, c.snap(c.snap(r.y) - up), r.w, c.line_width(r.h)), color);
+            }
         }
         if self.spelling {
             shown.clone().for_each(|i| self.paint_spelling(c, i));

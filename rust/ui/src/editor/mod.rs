@@ -248,6 +248,7 @@ impl Editor {
         let px = |v| gfx::snap(v, scale);
         let r = self.rect;
         let inner = Rect::new(r.x + px(left), r.y + px(top), r.w - px(left + right), r.h - px(top + bottom));
+        self.layout.embed_width = (r.w - left - right - 2.0 * self.layout.look.inset).max(40.0);
         let wide = px(self.bar.look.width());
         // A bar takes room from the text, which may then need it: try as it was, then the other way.
         let mut bar = self.bar.view > 0.0;

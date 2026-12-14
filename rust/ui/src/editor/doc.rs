@@ -63,7 +63,7 @@ pub trait Attachment {
     fn markup(&self) -> String;
     /// Its file, for the clipboard and for opening it.
     fn file(&self) -> Option<PathBuf>;
-    /// How big it wants to be in a text area this wide. `scale`: device pixels per DIP.
+    /// How big it is where `width` is free. `scale`: device pixels per DIP.
     fn size(&self, width: f32, scale: f32) -> Size;
     /// `ink`: the color of the note's text.
     fn paint(&self, c: &Canvas, r: Rect, selected: bool, ink: Color);
