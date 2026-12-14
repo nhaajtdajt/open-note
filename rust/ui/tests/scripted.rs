@@ -21,6 +21,8 @@ struct App {
     log: Vec<String>,
     anim: Anim,
     paints: u32,
+    /// What panics next.
+    bad: &'static str,
     save: Button,
     tick: CheckBox,
     combo: ComboBox,
@@ -30,6 +32,7 @@ struct App {
 
 impl Application for App {
     fn event(&mut self, win: WinId, e: &Event) -> bool {
+        self.fail("event");
         match e {
             Event::Moved => self.log.push("moved".into()),
             Event::Resized => self.log.push("resized".into()),
@@ -70,6 +73,11 @@ impl Application for App {
         self.name.event(e).handled()
     }
 
+    fn panicked(&mut self) {
+        self.log.push("panicked".into());
+        self.fail("panicked");
+    }
+
     fn paint(&mut self, win: WinId, c: &Canvas) {
         self.paints += 1;
         if win == self.note {
@@ -78,7 +86,10 @@ impl Application for App {
             c.fill_round(r, 14.0, Color(0xE6FFF1A6));
             c.fill_rect(Rect::new(20.0, 20.0, self.anim.get(), 2.0), Color::BLACK);
             self.editor.set_rect(r);
-            self.editor.paint(c);
+            c.clip_round(r, 14.0, |c| {
+                self.editor.paint(c);
+                self.fail("paint");
+            });
             return;
         }
         self.save.set_rect(Rect::new(10.0, 10.0, self.save.size().w, self.save.size().h));
@@ -97,6 +108,12 @@ impl Application for App {
             }
             c.label(&format!("Row {i}"), &TEXT, r.pad(8.0, 0.0, 8.0, 0.0), Align::Start, Color::BLACK);
         });
+    }
+}
+
+impl App {
+    fn fail(&self, at: &str) {
+        assert!(self.bad != at, "on purpose: {at}");
     }
 }
 
@@ -208,6 +225,7 @@ fn a_session() {
         log: vec![],
         anim: Anim::fixed(0.0),
         paints: 0,
+        bad: "",
         save: Button { tip: "Saves it".into(), ..Button::new("Save", Skin::yellow(TEXT)) },
         tick: CheckBox::new("Keep", TEXT, false),
         combo: ComboBox::new(vec!["English".into(), "Tiếng Việt".into(), "日本語".into()], 0, TEXT),
@@ -227,6 +245,7 @@ fn a_session() {
     widgets(form);
     animation_and_timers();
     caret_costs_little(note);
+    panics_are_contained(note);
     app(|a| a.note.destroy());
     assert!(!note.exists() && form.exists());
 }
@@ -432,4 +451,49 @@ fn caret_costs_little(note: WinId) {
     app(|a| a.paints = 0);
     wait(800);
     assert_eq!(app(|a| a.paints), 0);
+}
+
+/// A panic ends only the call it was in: the app is told, stays free and goes on.
+fn panics_are_contained(note: WinId) {
+    let good = picture(note, "before");
+    log();
+    let all = |bad| {
+        app(|a| a.bad = bad);
+        key(note, Key::F2);
+        run::pump();
+        app(|a| a.bad = "");
+        log()
+    };
+    assert_eq!(all("event")[0], "panicked");
+    assert_eq!(all(""), ["F2 done", "moved"]);
+
+    // The paint isn't tried again, although an animation runs; the next one is whole.
+    app(|a| {
+        a.bad = "paint";
+        a.paints = 0;
+        a.anim = Anim::new(0.0, 100.0, 5000.0, Ease::Linear);
+        a.note.invalidate();
+    });
+    wait(300);
+    assert_eq!((app(|a| a.paints), log()), (1, vec!["panicked".to_string()]));
+    app(|a| {
+        a.bad = "";
+        a.anim = Anim::fixed(100.0);
+    });
+    assert!(picture(note, "after").data == good.data);
+
+    later(|_: &mut App| panic!("on purpose: later"));
+    outside(|| panic!("on purpose: outside"), |a: &mut App, _: ()| a.log.push("never".into()));
+    std::thread::spawn(|| post(|_: &mut App| panic!("on purpose: posted"))).join().expect("ran");
+    time::timer((note, "bad"), 1.0, |_: &mut App| panic!("on purpose: timer"));
+    time::frames((note, "bad"), |_: &mut App| panic!("on purpose: frame"));
+    wait(200);
+    assert_eq!(log(), ["panicked"; 5]);
+
+    // Neither is a panic while being told of one.
+    app(|a| a.bad = "panicked");
+    later(|_: &mut App| panic!("on purpose: later"));
+    wait(50);
+    app(|a| a.bad = "");
+    assert_eq!(log(), ["panicked"]);
 }

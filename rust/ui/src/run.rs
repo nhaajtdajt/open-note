@@ -13,6 +13,7 @@ use opennote_core::screen_math::{PixelPoint, PixelRect};
 use std::any::Any;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
@@ -34,12 +35,18 @@ pub trait Application: Sized + 'static {
 
     /// Draws a whole window. It starts see-through (framed windows: in their background color).
     fn paint(&mut self, win: WinId, c: &Canvas);
+
+    /// One of the app's calls panicked: what it was doing is lost, all else goes on. Called right after, with
+    /// the app free again; the panic's text goes to the panic hook. A paint that panicked isn't repeated by
+    /// itself. A panic in here is ignored.
+    fn panicked(&mut self) {}
 }
 
 /// The app with its type forgotten, so the toolkit needn't be generic all through.
 trait AnyApp {
     fn event(&mut self, win: WinId, e: &Event) -> bool;
     fn paint(&mut self, win: WinId, c: &Canvas);
+    fn panicked(&mut self);
     fn any(&mut self) -> &mut dyn Any;
 }
 
@@ -49,6 +56,9 @@ impl<A: Application> AnyApp for A {
     }
     fn paint(&mut self, win: WinId, c: &Canvas) {
         Application::paint(self, win, c)
+    }
+    fn panicked(&mut self) {
+        Application::panicked(self)
     }
     fn any(&mut self) -> &mut dyn Any {
         self
@@ -75,6 +85,7 @@ enum Job {
     /// Runs with the app free.
     Outside(Box<dyn FnOnce()>),
     Show(WinId),
+    Panicked,
 }
 
 /// A toolkit window's own handling (menus, tooltips, drop-down lists): the app never hears of it.
@@ -325,6 +336,17 @@ impl Ui {
         Some(f(app.as_mut()?.any()))
     }
 
+    /// Every call into the app goes through here: a panic ends that call only (Windows can't be unwound, and
+    /// the app must stay free). None: it panicked.
+    pub fn guard<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        let result = catch_unwind(AssertUnwindSafe(f)).ok();
+        if result.is_none() {
+            self.queue.borrow_mut().push_front(Job::Panicked);
+            let _ = unsafe { PostMessageW(Some(self.hub), WM_POSTED, WPARAM(0), LPARAM(0)) };
+        }
+        result
+    }
+
     fn app_free(&self) -> bool {
         self.app.try_borrow_mut().is_ok_and(|a| a.is_some())
     }
@@ -350,10 +372,19 @@ impl Ui {
                     self.deliver(win, e);
                 }
                 Job::Call(f) => {
-                    self.with_app(f);
+                    self.guard(|| self.with_app(f));
                 }
-                Job::Outside(f) => f(),
+                Job::Outside(f) => {
+                    self.guard(f);
+                }
                 Job::Show(id) => self.show_now(id),
+                Job::Panicked => {
+                    let _ = catch_unwind(AssertUnwindSafe(|| {
+                        if let Some(app) = self.app.borrow_mut().as_mut() {
+                            app.panicked();
+                        }
+                    }));
+                }
             }
         }
     }
@@ -375,7 +406,7 @@ impl Ui {
         let is_key = matches!(e, Event::KeyDown { .. } | Event::KeyUp { .. } | Event::Char(_) | Event::Ime(_) | Event::ContextMenu);
         let keys = self.keys.borrow().clone();
         if let Some(keys) = keys.filter(|_| is_key) {
-            return keys(id, &e);
+            return self.guard(|| keys(id, &e)).unwrap_or(true);
         }
         let win = self.win(id);
         let own = win.as_ref().and_then(|w| w.handler.borrow().clone());
@@ -387,10 +418,11 @@ impl Ui {
         if let Some(win) = &win {
             win.next_cursor.set(Cursor::Arrow);
         }
-        let handled = match own {
+        let handled = self.guard(|| match own {
             Some(handler) => handler(id, &e),
             None => self.app.borrow_mut().as_mut().is_some_and(|app| app.event(id, &e)),
-        };
+        });
+        let handled = handled.unwrap_or(true);
         if let (Some(win), Event::MouseMove { .. }) = (&win, &e) {
             let next = win.next_cursor.get();
             if win.cursor.replace(next) != next && !input::testing() {
@@ -419,22 +451,27 @@ impl Ui {
         let Some((_, surface)) = scratch.as_ref() else { return };
         let only = only.filter(|_| same).map(|r| grow_to_pixels(r, win.scale.get()));
         let painter = win.painter.borrow().clone();
+        let mut whole = true;
         surface.draw(win.scale.get(), only, |c| {
             if win.framed {
                 c.fill_rect(Rect::at(Point::default(), c.size()), win.back);
             }
-            time::painting(id, || match painter {
+            let paint = || match painter {
                 Some(paint) => paint(c),
                 None => {
                     if let Some(app) = self.app.borrow_mut().as_mut() {
                         app.paint(id, c);
                     }
                 }
-            });
+            };
+            whole = self.guard(|| time::painting(id, paint)).is_some();
         });
         match to {
             Some(dc) => surface.blit(dc),
             None => win.present(Some(surface)),
+        }
+        if !whole {
+            *scratch = None; // nothing to add a part to
         }
     }
 
@@ -992,10 +1029,10 @@ fn set_cursor(c: Cursor) {
 
 extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_TIMER => time::on_timer(wp.0),
+        WM_TIMER => drop(ui().guard(|| time::on_timer(wp.0))),
         WM_POSTED => {
             ui().take_posted();
-            ui().drain();
+            ui().guard(|| ui().drain());
         }
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
@@ -1020,7 +1057,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
     }
     ui.win(id)
-        .and_then(|win| ui.message(id, &win, msg, wp, lp))
+        .and_then(|win| ui.guard(|| ui.message(id, &win, msg, wp, lp)).unwrap_or(Some(LRESULT(0))))
         .unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
 }
 
@@ -1274,6 +1311,11 @@ impl Ui {
         }
         if self.dismiss(Some(id)) {
             return;
+        }
+        if input::testing() && !win.no_activate {
+            // Windows does it for a real click, before the click arrives.
+            self.pretend_active(id);
+            self.drain();
         }
         let (before, time) = (self.press.get(), unsafe { GetMessageTime() });
         let near = |a: i32, b: i32, span| (a - b).abs() <= unsafe { GetSystemMetrics(span) } / 2;

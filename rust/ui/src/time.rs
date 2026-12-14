@@ -288,7 +288,7 @@ pub(crate) fn on_timer(id: usize) {
         win.invalidate();
     }
     for mut f in calls {
-        let goes_on = ui.with_app(|app| (f.call)(app));
+        let goes_on = ui.guard(|| ui.with_app(|app| (f.call)(app))).unwrap_or(Some(false));
         let mut frames = s.frames.borrow_mut();
         // It may have been started again from its own call: that one counts.
         if goes_on != Some(false) && f.key.0.exists() && !frames.iter().any(|o| o.key == f.key) {

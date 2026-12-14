@@ -325,8 +325,8 @@ impl Canvas {
     pub fn clip(&self, r: Rect, draw: impl FnOnce(&Canvas)) {
         unsafe {
             self.rt.PushAxisAlignedClip(&rect_f(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            let _pop = AtEnd(|| self.rt.PopAxisAlignedClip());
             draw(self);
-            self.rt.PopAxisAlignedClip();
         }
     }
 
@@ -367,8 +367,10 @@ impl Canvas {
         };
         unsafe {
             self.rt.PushLayer(&p, None);
-            draw(self);
-            self.rt.PopLayer();
+            {
+                let _pop = AtEnd(|| self.rt.PopLayer());
+                draw(self);
+            }
             std::mem::ManuallyDrop::drop(&mut p.geometricMask);
             std::mem::ManuallyDrop::drop(&mut p.opacityBrush);
         }
@@ -397,6 +399,15 @@ impl Canvas {
     /// Turned clockwise by degrees around a point.
     pub fn rotated(&self, degrees: f32, around: Point, draw: impl FnOnce(&Canvas)) {
         self.transform(rotation(degrees, around), draw)
+    }
+}
+
+/// Runs when it goes out of scope, also when the drawing in between panicked: Direct2D wants its calls in pairs.
+struct AtEnd<F: FnMut()>(F);
+
+impl<F: FnMut()> Drop for AtEnd<F> {
+    fn drop(&mut self) {
+        (self.0)()
     }
 }
 
@@ -452,12 +463,15 @@ impl Surface {
         let f = factories();
         debug_assert!(!f.drawing.get(), "a paint inside a paint");
         f.drawing.set(true);
+        let _done = AtEnd(|| f.drawing.set(false));
         f.scale.set(scale);
         unsafe {
             let area = RECT { left: 0, top: 0, right: self.w, bottom: self.h };
             if f.target.BindDC(self.dc, &area).is_ok() {
                 f.target.SetDpi(96.0 * scale, 96.0 * scale);
                 f.target.BeginDraw();
+                // A software target is never lost; a failed frame is simply drawn again next time.
+                let _end = AtEnd(|| drop(f.target.EndDraw(None, None)));
                 f.target.SetTransform(&Matrix::identity());
                 let canvas = Canvas {
                     rt: f.target.cast().expect("a render target"),
@@ -473,11 +487,8 @@ impl Surface {
                     Some(r) => canvas.clip(r, body),
                     None => body(&canvas),
                 }
-                // A software target is never lost; a failed frame is simply drawn again next time.
-                let _ = f.target.EndDraw(None, None);
             }
         }
-        f.drawing.set(false);
     }
 
     pub fn pixels(&self) -> Pixels {
