@@ -12,7 +12,7 @@ public readonly record struct StyledSpan(string Text, bool Bold, bool Italic, st
 /// to bold text survives); other backslashes, as in C:\Users, are stored as is.
 /// Notes stay readable plain text on disk and in search.
 /// </summary>
-public static class InlineMarkup
+public static partial class InlineMarkup
 {
     const string CloseTag = "{/}", StrikeOpen = "{s}", StrikeClose = "{/s}";
     static readonly string[] OpenTags = Palette.TextColors.Select(c => "{" + c.Tag + "}").ToArray();
@@ -190,6 +190,16 @@ public static class InlineMarkup
         sb.Append('\\', backslashes);
         return sb.ToString();
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\\*)(\{/?s\})")]
+    private static partial System.Text.RegularExpressions.Regex StrikeTag();
+
+    /// <summary>
+    /// Text written before strikethrough existed (notes.json version 1), where "{s}" and "{/s}" were
+    /// just typed characters: escapes them, so they stay that.
+    /// </summary>
+    public static string FromVersion1(string text) =>
+        text.Contains("s}", StringComparison.Ordinal) ? StrikeTag().Replace(text, m => m.Groups[1].Value + m.Groups[1].Value + "\\" + m.Groups[2].Value) : text;
 
     /// <summary>The text without any markers, for titles, previews and search.</summary>
     public static string Strip(string text) =>

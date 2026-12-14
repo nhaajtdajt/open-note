@@ -97,7 +97,8 @@ internal sealed class NoteManager
         _windows[front.Id].MoveToSavedPlace();
         _windows[front.Id].UpdateTabs();
         if (_windows.TryGetValue(host.Id, out var old))
-            _windows[front.Id].Land(old.LeaveFront);
+            old.LeaveFront();
+        _windows[front.Id].Land();
         Changed();
     }
 
@@ -280,8 +281,7 @@ internal sealed class NoteManager
     {
         var front = NoteTabs.Front(_data, note); // before it counts as a tab again
         note.State = NoteState.Visible;
-        bool replaces = front != note && _windows.TryGetValue(front.Id, out var window) && window.IsVisible;
-        Switch(replaces ? front : note, note, activate: true);
+        Switch(front, note, activate: true);
         _windows[note.Id].UpdateTabs();
         Changed();
     }

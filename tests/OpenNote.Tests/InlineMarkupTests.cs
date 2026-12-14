@@ -51,6 +51,17 @@ public class InlineMarkupTests
         Assert.Equal(string.Concat(spans.Where(x => x.Strike).Select(x => x.Text)), string.Concat(back.Where(x => x.Strike).Select(x => x.Text)));
     }
 
+    [Theory]
+    [InlineData("{s}template{/s}", "{s}template{/s}")]
+    [InlineData(@"C:\{s} \\{/s} **b**", @"C:\{s} \\{/s} b")]
+    [InlineData("plain {red}r{/}", "plain r")]
+    public void FromVersion1_KeepsOldTagsAsTheTextTheyWere(string old, string shown)
+    {
+        var text = InlineMarkup.FromVersion1(old);
+        Assert.Equal(shown, InlineMarkup.Strip(text));
+        Assert.Equal(text, InlineMarkup.Write(InlineMarkup.Parse(text)));
+    }
+
     [Fact]
     public void ManyUnclosedColorTags_ParseQuicklyAsPlainText()
     {

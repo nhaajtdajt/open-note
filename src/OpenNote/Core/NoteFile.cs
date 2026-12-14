@@ -14,7 +14,11 @@ public static class NoteFile
 {
     public const string Extension = ".onote";
     const string FormatName = "Open Note";
-    const int FormatVersion = 1;
+    const int FormatVersion = 2;
+
+    /// <summary>2 only when the note uses what version 1 doesn't know (strikethrough, videos, recordings), so an older Open Note still opens the rest.</summary>
+    static int VersionFor(string text) =>
+        InlineMarkup.FromVersion1(text) != text || ImageStore.Referenced(text).Any(p => ImageStore.IsVideo(p) || ImageStore.IsVoice(p)) ? 2 : 1;
 
     /// <summary>Bigger files are refused before reading (a note with ten large photos is far smaller).</summary>
     public const long MaxBytes = 200L * 1024 * 1024;
@@ -38,7 +42,7 @@ public static class NoteFile
         var file = new OnoteContents
         {
             Format = FormatName,
-            Version = FormatVersion,
+            Version = VersionFor(note.Text),
             Heading = note.Heading,
             Text = note.Text,
             Color = note.Color,
@@ -80,7 +84,7 @@ public static class NoteFile
         if (file.Version > FormatVersion)
             throw new InvalidDataException(Ui.T("This note was saved by a newer Open Note. Update Open Note to open it."));
 
-        var text = file.Text ?? "";
+        var text = file.Version < 2 ? InlineMarkup.FromVersion1(file.Text ?? "") : file.Text ?? "";
         foreach (var (path, data) in file.Pictures ?? [])
         {
             // Only pictures the note's own picture lines refer to, and only real PNG or JPEG data.

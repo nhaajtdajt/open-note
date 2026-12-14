@@ -191,7 +191,7 @@ internal static class RichText
         switch (block)
         {
             case Paragraph p:
-                AddParagraph(p, lines, anyStrike && !Checklist.Items(PlainText(p)).Any());
+                AddParagraph(p, lines, anyStrike);
                 break;
             case List list:
                 foreach (var item in list.ListItems)
@@ -216,6 +216,9 @@ internal static class RichText
     {
         var spans = new List<StyledSpan>();
         bool hadPicture = false;
+        // Where a ticked box draws its own line: that one is never taken for the user's.
+        var ticked = anyStrike ? Checklist.Items(PlainText(p)).Where(i => i.Done).ToList() : [];
+        int at = 0;
 
         void Flush(bool evenIfEmpty)
         {
@@ -233,16 +236,20 @@ internal static class RichText
                 {
                     case Run run:
                         bool strike = IsStruck(run.TextDecorations)
-                            || (anyStrike && run.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Strikethrough) == true);
+                            || (anyStrike && !ticked.Any(i => at >= i.Start && at < i.End)
+                                && run.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Strikethrough) == true);
                         spans.Add(new StyledSpan(run.Text, IsBold(run), IsItalic(run), ColorOf(run.Foreground), strike));
+                        at += run.Text.Length;
                         break;
                     case LineBreak:
                         spans.Add(new StyledSpan("\n", false, false));
+                        at++;
                         break;
                     case InlineUIContainer { Child: AttachmentView picture }:
                         Flush(evenIfEmpty: false);
                         lines.Add(ImageStore.Line(picture.RelativePath));
                         hadPicture = true;
+                        at++;
                         break;
                     case Span span: // Bold, Italic, Hyperlink... the runs inside report the effective style
                         Walk(span.Inlines);

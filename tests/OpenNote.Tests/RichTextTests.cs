@@ -55,7 +55,7 @@ public class RichTextTests
 
     [Fact]
     public void Strikethrough_SurvivesTicking_AndTheTickedLineIsNeverSaved() =>
-        Assert.Equal(("☑ a {s}b{/s} c", "☐ a {s}b{/s} c", "☐ a {s}b{/s} c"), OnSta(() =>
+        Assert.Equal(("☑ a {s}b{/s} c", "☐ a {s}b{/s} c", "☐ {s}a{/s} {s}b{/s} c"), OnSta(() =>
         {
             var doc = new FlowDocument();
             RichText.Load(doc, "☐ a {s}b{/s} c");
@@ -70,6 +70,8 @@ public class RichTextTests
             Assert.All(p.Inlines.OfType<Run>().Where(r => !r.Text.Contains('☑')), r => Assert.NotEmpty(r.TextDecorations));
             Box('☐');
             var open = RichText.Save(doc);
+            // Struck in another app after an open box: the user's own.
+            new TextRange(RichText.PositionAt(p, 2), RichText.PositionAt(p, 3)).ApplyPropertyValue(Inline.TextDecorationsProperty, TextDecorations.Strikethrough);
             // Pasting takes any strikethrough (Word's), but not the one a ticked box draws.
             var pasted = string.Concat(Core.InlineMarkup.Write(RichText.Spans(doc)));
             return (ticked, open, pasted);

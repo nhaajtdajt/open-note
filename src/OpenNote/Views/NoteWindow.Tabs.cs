@@ -343,29 +343,17 @@ internal partial class NoteWindow
         FadeTo(DropCover, on ? 1 : 0, animate: true);
     }
 
-    /// <summary>The front of the group after a drop: fades in over the note that took it, and settles with a small bounce.</summary>
-    internal void Land(Action done)
+    /// <summary>The front of the group after a drop: takes over at the size the other had swollen to, and settles with a small bounce.</summary>
+    internal void Land()
     {
         StopMotion();
-        Opacity = 1;
         BeginAnimation(OpacityProperty, null);
+        Opacity = 1;
         if (!SystemParameters.ClientAreaAnimation)
-        {
-            done();
             return;
-        }
         var (x, y) = Swollen;
         Squeeze.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(x, 1, TimeSpan.FromMilliseconds(520)) { EasingFunction = Springy });
         Squeeze.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(y, 1, TimeSpan.FromMilliseconds(520)) { EasingFunction = Springy });
-        var root = (UIElement)Content;
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(130));
-        fade.Completed += (_, _) =>
-        {
-            root.BeginAnimation(OpacityProperty, null);
-            root.Opacity = 1;
-            done();
-        };
-        root.BeginAnimation(OpacityProperty, fade);
     }
 
     /// <summary>Pops out as a note of its own.</summary>

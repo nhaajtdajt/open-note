@@ -82,6 +82,7 @@ internal sealed class VoiceRecorder
         _stop = true;
         _ready.Set();
         _thread.Join();
+        _ready.Dispose(); // here, not on the thread: it may have ended by itself before this
     }
 
     unsafe void Record()
@@ -103,17 +104,18 @@ internal sealed class VoiceRecorder
             bool stopping = false;
             while (true)
             {
+                if (_stop && !stopping)
+                {
+                    waveInReset(_handle); // microphone off at once; hands back what is in the buffer being filled
+                    stopping = true;
+                    idle = 0;
+                }
                 var header = (WAVEHDR*)headers[next];
                 if ((Volatile.Read(ref header->Flags) & HeaderDone) == 0)
                 {
                     if (stopping)
                         break; // everything recorded has been written
-                    if (_stop)
-                    {
-                        waveInReset(_handle); // hands back what is in the buffer being filled
-                        stopping = true;
-                    }
-                    else if (_ready.WaitOne(500))
+                    if (_ready.WaitOne(500))
                         idle = 0;
                     else if (++idle >= 6)
                         throw new IOException(Ui.T("the microphone stopped."));
@@ -151,12 +153,18 @@ internal sealed class VoiceRecorder
                 _file.Write(WaveFile.Header(_bytes));
                 _file.Flush(flushToDisk: true);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Volatile.Write(ref _failed, ex);
             }
-            _file.Dispose();
-            _ready.Dispose();
+            try
+            {
+                _file.Dispose(); // tries to write what is left once more
+            }
+            catch (IOException)
+            {
+                // Already reported: the disk is full, or the drive is gone.
+            }
         }
     }
 }

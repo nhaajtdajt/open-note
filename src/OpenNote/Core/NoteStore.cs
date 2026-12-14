@@ -132,7 +132,10 @@ public sealed class NoteStore(string directory)
                 if (n.Handwriting == true)
                     n.Font = NoteFont.Hand; // notes from before fonts were selectable
                 n.Handwriting = null;
+                if (data.Version < 2)
+                    n.Text = InlineMarkup.FromVersion1(n.Text);
             }
+            data.Version = StoreData.CurrentVersion;
             NoteTabs.Clean(data);
             return true;
         }

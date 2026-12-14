@@ -35,8 +35,10 @@ internal partial class NoteWindow
     /// </summary>
     async void InsertFiles(List<string> files, TextPointer? dropAt)
     {
+        // The place is fixed now: copying takes a while, and what is selected by then must not be replaced.
+        if (dropAt is null)
+            DeleteSelection();
         var at = dropAt ?? Editor.CaretPosition;
-        bool first = true;
         foreach (var file in files)
         {
             string path;
@@ -59,18 +61,29 @@ internal partial class NoteWindow
             }
             if (PresentationSource.FromVisual(this) is null || Note.IsLocked)
                 return; // closed or locked while copying: the unused copy is cleaned up at the next start
-            Editor.BeginChange();
-            try
-            {
-                if (first)
-                    Editor.Selection.Select(at, at);
-                first = false;
-                InsertPicture(path);
-            }
-            finally
-            {
-                Editor.EndChange();
-            }
+            at = InsertAt(at, path);
+        }
+    }
+
+    void DeleteSelection()
+    {
+        RichText.RemovePictures(Editor, Editor.Selection.Start, Editor.Selection.End);
+        Editor.Selection.Text = "";
+    }
+
+    /// <summary>Puts an attachment at a place, leaving whatever is selected now as it is in the text; returns where to go on.</summary>
+    TextPointer InsertAt(TextPointer at, string path)
+    {
+        Editor.BeginChange();
+        try
+        {
+            Editor.Selection.Select(at, at);
+            InsertPicture(path);
+            return Editor.CaretPosition;
+        }
+        finally
+        {
+            Editor.EndChange();
         }
     }
 
@@ -103,6 +116,7 @@ internal partial class NoteWindow
 
     VoiceRecorder? _recorder;
     string _recordingPath = "";
+    TextPointer? _recordAt; // where the recording goes: the caret when it was started
     DispatcherTimer? _recordTick;
 
     /// <summary>Ctrl+Shift+R: starts recording into this note; again (or ✓) stops and adds it at the caret.</summary>
@@ -127,6 +141,7 @@ internal partial class NoteWindow
             ShowNotice(Ui.T("Couldn't record: {0}", ex.Message));
             return;
         }
+        _recordAt = Editor.Selection.End;
         RecordWave.Clear();
         RecordBar.Visibility = Visibility.Visible;
         Footer.Visibility = Visibility.Collapsed;
@@ -169,15 +184,7 @@ internal partial class NoteWindow
         Footer.Visibility = Visibility.Visible;
         if (keep && recorder.Length >= TimeSpan.FromMilliseconds(300)) // a slip of the keys isn't a recording
         {
-            Editor.BeginChange();
-            try
-            {
-                InsertPicture(_recordingPath);
-            }
-            finally
-            {
-                Editor.EndChange();
-            }
+            InsertAt(_recordAt!, _recordingPath);
             return;
         }
         try

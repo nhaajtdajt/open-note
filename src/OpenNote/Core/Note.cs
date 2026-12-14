@@ -93,7 +93,10 @@ public sealed class Note
 
 public sealed class StoreData
 {
-    public int Version { get; set; } = 1;
+    /// <summary>2: text may hold strikethrough tags (see <see cref="InlineMarkup.FromVersion1"/>).</summary>
+    public const int CurrentVersion = 2;
+
+    public int Version { get; set; } = CurrentVersion;
     public List<Note> Notes { get; set; } = [];
 
     /// <summary>

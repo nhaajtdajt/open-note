@@ -154,6 +154,9 @@ internal partial class NoteWindow
     {
         CompositionTarget.Rendering -= OnFrame;
         CompositionTarget.Rendering -= AbsorbFrame;
+        ClearDrop();
+        _absorbInto?.Swell(false); // closed on the way in: the other note goes back to normal
+        _absorbInto = null;
         _flying = _swallowing = _dragging = _carrying = false;
         _pump?.Stop();
         CloseBin();
