@@ -1,0 +1,51 @@
+# The Rust port: where it stands, how to go on
+
+Paused on 2026-12-15 at the owner's word. Read this, then `DESIGN.md` (why it is built this way) and `JOBS.md` (rules for whoever writes a part). Delete this file when the port is finished.
+
+## What was asked
+
+1. Four new features in a separate app, "Open Note Lab" 3.0.0, with its own data folder so nobody's notes are at risk: strikethrough anywhere, notes put together as tabs (the target swells, the dragged note is sucked in), videos in notes, voice recording in notes. **Done in C#** (`src/OpenNote` on this branch, built in `publish/OpenNoteLab`).
+2. That app rewritten in Rust: same looks and features, faster, smooth. **In progress.**
+
+The owner's priorities: **the notes themselves must look and feel as close to the C# as possible** (that includes the merge effect); for the other windows about 90 % is enough, people rarely open them. Nothing is pushed to GitHub or the Store without the owner's yes. Codex: normal speed (not "fast"), `gpt-6.2-sol` at medium or high, `gpt-6.2-astra` only for the one independent review at the end.
+
+## Where the code is
+
+Everything is in local branches on this PC. **Nothing of it is on GitHub.** `lab/3.0` is the branch everything gets merged into; the others were started from it and have it merged in.
+
+| Branch | Worktree | State |
+|---|---|---|
+| `lab/3.0` | `D:\open-note-lab` | Done: `core` (notes, settings, texts, AI: checked against the C#), `platform` (Windows services, recorder, player), `ui` (windows, text editor, menus, drawing), and the app around the windows (tray, hotkeys, single copy, agents command, saving after a crash). The windows here are still stubs. |
+| `lab/rust-notes` | `D:\onl-wt\notes` | The note window and `note_manager.rs`. Opens real notes and looks nearly the same as the C#. Last commit is WIP: rounding of the star and header, and WPF's spacing of bold text. **Input was not tested**: typing, Vietnamese, lists, ticking, undo, shortcuts, menus. |
+| `lab/rust-cards` | `D:\onl-wt\cards` | How-to card, AI keys, language picker: all written. The card is 2-6 % of pixels off. Keys window looks right, but its C# pictures are cut off at the edges: take them again. Picker not compared. Animations, copy, listen and language menu not checked. |
+| `lab/rust-lists` | `D:\onl-wt\lists` | Notes list, "choose notes", AI popup, archive bin: all written, scripted session passed. Bin 0.1 % off (10 % with a note over it), AI popup 4-7 %. The other two were pictured at different sizes on each side: take them again. |
+| `lab/rust-media` | `D:\onl-wt\media` | Pictures, video and voice in a note: written and wired up, comparison only begun. Recorder and player with real devices not tried. Touches `ui/src/editor`. |
+| `lab/rust-motion` | `D:\onl-wt\motion` | **Nothing written yet**; it equals `lab/rust-notes`. To do: `tabs.rs`, `motion.rs`, `media.rs` in `views/note_window/` (tabs, dragging, throwing, shaking, swell and suck-in, the recording bar). |
+
+On 2026-12-15 `cargo test -p opennote-app -p opennote-ui` passed on cards, lists, media and notes as committed.
+
+## Next steps
+
+1. Finish the note window (`lab/rust-notes`): looks at 100/125/150 %, then input.
+2. Tabs, motion and recording (`lab/rust-motion`, brief `motion.md`).
+3. Finish media; quick corrections in cards and lists, no more than the 90 % above.
+4. Merge all into `lab/3.0`. Both notes and media changed `ui`'s editor, and lists changed `core/src/translations.rs`: look at those merges.
+5. `app.rs`: `SessionEnd::watch(|| run::with(App::session_ending))` panics if Windows ends the session while the app is in the middle of something. It needs a version of `run::with` that doesn't (not written yet).
+6. Compare with the C#: files byte for byte, every window by picture, behavior by script; memory, CPU, disk.
+7. Before anything is released: code review with a review skill, an independent Codex review, a C#/Rust comparison, failure tests (broken files, full disk, no write permission, microphone unplugged, broken or huge video, killed while saving, hundreds of notes opened, closed, merged and split, a long run watching memory and CPU) and an upgrade from sample 2.0.0 data. Never with the owner's real notes.
+
+Known differences to list at the end: no accessibility tree for screen readers, gray instead of ClearType text smoothing in framed windows, a picture always on a line of its own, Tab indents the whole wrapped line, very tall menus are cut off.
+
+## Bugs found on the way, fixed on `lab/3.0`
+
+- `WinId::NONE.exists()` said yes, so the notes list, keys window and how-to card would never have opened.
+- The shared picture decoder died with the thread that made it: the next picture crashed the app. Test: `ui/tests/picture_threads.rs`.
+
+## Tools
+
+- Build: `C:\msys64\ucrt64\bin` first on PATH, `CARGO_TARGET_DIR=D:\onl-target\<main|cards|lists|media|notes|motion>`, `cargo build --offline`. Toolchain is in `rust-toolchain.toml`.
+- Run with test data: `--data D:\onl-test\<something>`.
+- `tools/compare.py <C# folder> <Rust folder> <out folder>`: pictures of the same name side by side, how much differs, differences in red. C# pictures: `D:\onl-test\cards\pictures` (`wpf-*`), `D:\onl-test\lists\reference-en` and `reference-vi`.
+- `D:\onl-handoff`: the briefs given for each part, Codex logs and session histories, `run.sh <job> <model> <effort>` (its paths point to the folder it lies in; put it next to the briefs).
+- Codex loses its connection again and again once a session holds several megabytes of pictures: start a fresh session with a short written hand-over instead of resuming, and have it look at few pictures.
+- `D:\onl-target` (6.6 GB) can be deleted at any time; it only costs a rebuild.
