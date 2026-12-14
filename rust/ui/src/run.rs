@@ -1069,6 +1069,7 @@ impl Ui {
         match msg {
             // ---------- Answered at once, without the app ----------
             WM_NCCALCSIZE if !win.framed && wp.0 != 0 => done, // all of it is ours
+            WM_NCPAINT if !win.framed => done,
             WM_NCACTIVATE if !win.framed => Some(LRESULT(1)),
             WM_ERASEBKGND => Some(LRESULT(1)),
             WM_NCHITTEST if !win.framed => Some(LRESULT(hit_test(win, low(lp.0), high(lp.0)) as isize)),
