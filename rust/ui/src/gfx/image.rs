@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Gdi::{HBITMAP, HPALETTE};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream, PROPVARIANT};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IStream, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, IStream, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows_core::Interface;
@@ -46,12 +46,13 @@ unsafe impl Sync for Shared {}
 
 fn wic() -> Result<&'static IWICImagingFactory> {
     static WIC: OnceLock<Shared> = OnceLock::new();
+    if let Some(made) = WIC.get() {
+        return Ok(&made.0);
+    }
     unsafe {
-        // Every thread that decodes needs COM. On the UI thread it is already there in its own mode; that is fine too.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        if let Some(made) = WIC.get() {
-            return Ok(&made.0);
-        }
+        // COM for every thread, for good: without it WIC is unloaded when the last thread that used COM ends,
+        // and the shared factory points at nothing. The UI thread keeps its own mode.
+        CoIncrementMTAUsage()?;
         let made = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         Ok(&WIC.get_or_init(|| Shared(made)).0)
     }
