@@ -100,6 +100,7 @@ pub(crate) struct Ui {
     app_active: Cell<bool>,
     press: Cell<Press>,
     creating: RefCell<Option<Rc<Win>>>,
+    made: Cell<u32>,
 }
 
 /// The last press of a mouse button, to count double and triple clicks.
@@ -114,6 +115,8 @@ struct Press {
 
 pub(crate) struct Win {
     hwnd: Cell<HWND>,
+    /// Counts the windows made.
+    made: u32,
     framed: bool,
     back: Color,
     scale: Cell<f32>,
@@ -124,6 +127,7 @@ pub(crate) struct Win {
     opacity: Cell<f32>,
     visible: Cell<bool>,
     show_waits: Cell<bool>,
+    paint_waits: Cell<bool>,
     place: Cell<PixelRect>,
     /// What changed since the last paint; None: everything; empty: nothing.
     changed: Cell<Option<Rect>>,
@@ -150,6 +154,8 @@ static POSTED: Mutex<Vec<Posted>> = Mutex::new(vec![]);
 static HUB: AtomicIsize = AtomicIsize::new(0);
 
 const WM_POSTED: u32 = WM_APP + 1;
+/// A see-through window's WM_PAINT: Windows sends it none for parts that are off the screen.
+const WM_REPAINT: u32 = WM_APP + 2;
 const CLASS: PCWSTR = w!("OpenNoteWindow");
 
 /// Runs the app until [`quit`]. `start` makes its state and opens its first windows.
@@ -219,6 +225,24 @@ pub fn with<A: Application, R>(f: impl FnOnce(&mut A) -> R) -> R {
     r
 }
 
+/// Paints a window and gives the picture, see-through parts included (scripted tests).
+#[doc(hidden)]
+pub fn picture(win: WinId) -> gfx::Pixels {
+    if let Some(w) = win.get() {
+        w.changed.set(None);
+    }
+    ui().paint(win, None);
+    ui().scratch.borrow().as_ref().map_or(gfx::Pixels::new(1, 1), |(_, s)| s.pixels())
+}
+
+/// The toolkit's own windows that are open: menus, tips, drop-down lists, oldest first (scripted tests).
+#[doc(hidden)]
+pub fn popups() -> Vec<WinId> {
+    let mut all: Vec<_> = ui().windows.borrow().iter().filter(|(_, w)| w.handler.borrow().is_some()).map(|(h, w)| (w.made, WinId(*h))).collect();
+    all.sort_by_key(|(made, _)| *made);
+    all.into_iter().map(|(_, id)| id).collect()
+}
+
 /// Gives back what drawing keeps between paints: call it when the app goes quiet.
 pub fn release_bitmaps() {
     ui().drop_scratch(None);
@@ -260,6 +284,7 @@ impl Ui {
                 app_active: Cell::new(false),
                 press: Cell::default(),
                 creating: RefCell::default(),
+                made: Cell::default(),
             }
         }
     }
@@ -410,6 +435,16 @@ impl Ui {
         match to {
             Some(dc) => surface.blit(dc),
             None => win.present(Some(surface)),
+        }
+    }
+
+    /// Paints now, or once the app is free.
+    fn paint_soon(&self, id: WinId, win: &Win, to: Option<HDC>) {
+        if win.painter.borrow().is_some() || self.app_free() {
+            self.paint(id, to);
+        } else {
+            win.changed.set(None);
+            self.later_raw(Box::new(move |_| id.invalidate()));
         }
     }
 
@@ -590,6 +625,7 @@ impl WindowSpec<'_> {
         let (handler, painter) = own.unzip();
         let win = Rc::new(Win {
             hwnd: Cell::default(),
+            made: ui.made.replace(ui.made.get() + 1),
             framed: self.framed,
             back: self.back,
             scale: Cell::new(scale),
@@ -600,6 +636,7 @@ impl WindowSpec<'_> {
             opacity: Cell::new(1.0),
             visible: Cell::new(false),
             show_waits: Cell::new(false),
+            paint_waits: Cell::new(false),
             place: Cell::new(place),
             changed: Cell::new(None),
             mouse_inside: Cell::new(false),
@@ -871,8 +908,13 @@ impl WinId {
             (Some(_), Some(now)) => Some(now),
             _ => None,
         });
-        if w.visible.get() && !w.show_waits.get() {
+        if !w.visible.get() || w.show_waits.get() {
+            return;
+        }
+        if w.framed {
             let _ = unsafe { InvalidateRect(Some(self.hwnd()), None, false) };
+        } else if !w.paint_waits.replace(true) {
+            let _ = unsafe { PostMessageW(Some(self.hwnd()), WM_REPAINT, WPARAM(0), LPARAM(0)) };
         }
     }
 
@@ -1009,19 +1051,19 @@ impl Ui {
             }
             // The Alt key alone would stop everything, waiting for a menu bar there isn't.
             WM_SYSCOMMAND if wp.0 as u32 & 0xFFF0 == SC_KEYMENU && lp.0 == 0 => done,
+            WM_REPAINT => {
+                win.paint_waits.set(false);
+                if win.visible.get() && !win.show_waits.get() {
+                    self.paint_soon(id, win, None);
+                }
+                done
+            }
             WM_PAINT => {
                 let mut p = PAINTSTRUCT::default();
                 let dc = unsafe { BeginPaint(hwnd, &mut p) };
-                if win.visible.get() && !win.show_waits.get() {
-                    if win.framed {
-                        win.changed.set(None); // what was uncovered is copied from a whole new picture
-                    }
-                    if win.painter.borrow().is_some() || self.app_free() {
-                        self.paint(id, win.framed.then_some(dc));
-                    } else {
-                        win.changed.set(None); // asked for inside a handler: once more when it is over
-                        self.later_raw(Box::new(move |_| id.invalidate()));
-                    }
+                if win.framed && win.visible.get() && !win.show_waits.get() {
+                    win.changed.set(None); // what was uncovered is copied from a whole new picture
+                    self.paint_soon(id, win, Some(dc));
                 }
                 let _ = unsafe { EndPaint(hwnd, &p) };
                 done

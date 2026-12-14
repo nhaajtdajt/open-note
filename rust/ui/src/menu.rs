@@ -544,8 +544,7 @@ impl Level {
     fn paint_item(&self, c: &Canvas, i: usize, item: &Item) {
         let r = self.rows[i];
         if let Kind::Separator = item.kind {
-            let y = c.snap(r.y + 2.0);
-            return c.fill_rect(Rect::new(r.x + 30.0, y, r.w - 30.0, c.line_width(1.0)), Color::hex(0xD7D7D7));
+            return c.fill_rect(Rect::new(r.x + 30.0, r.y + 2.0, r.w - 30.0, 1.0), Color::hex(0xD7D7D7));
         }
         if self.hot.get() == Some(i) {
             let (back, line) = if item.enabled { HOT } else { HOT_DISABLED };
