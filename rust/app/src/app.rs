@@ -1,0 +1,606 @@
+//! App.xaml.cs: the one value everything hangs from, startup, shutdown and the global shortcuts.
+
+use crate::note_manager::NoteManager;
+use crate::tray::Tray;
+use crate::views::{api_keys_window, help_window, language_pick_window, notes_list_window, View};
+use opennote_core::{
+    note_file, ui as texts, AgentCommands, AgentNotes, AiCorrector, AppIdentity, AppSettings, FileError, Guid, HotkeyGesture, Language, Note,
+    NoteStore, PictureError,
+};
+use opennote_platform::agent_pipe::{AgentServer, Command, Reply};
+use opennote_platform::hotkeys::Hotkeys;
+use opennote_platform::single_instance::{self, Instance, Launch};
+use opennote_platform::speech::Speech;
+use opennote_platform::system::{self, SessionEnd};
+use opennote_platform::{dialogs, memory, packaging, shortcut, startup};
+use opennote_ui::gfx::Canvas;
+use opennote_ui::{later, outside, post, quit, time, Application, Event, WinId};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+use texts::{t, t_with};
+
+/// How long the helper left behind at shutdown waits before bringing Open Note back.
+const RESUME_DELAY: Duration = Duration::from_secs(20);
+
+pub struct App {
+    pub data_directory: PathBuf,
+    custom_data_directory: bool,
+    pub notes: NoteManager,
+    /// AI text checking; built from settings.json (and rebuilt on Reload settings).
+    pub ai: Arc<AiCorrector>,
+    /// Offline read-aloud (Windows voices); the speech engine is only created while reading.
+    pub speech: Speech,
+    pub tray: Option<Tray>,
+    hotkeys: Option<Hotkeys>,
+    _session: Option<SessionEnd>,
+    _agents: Option<AgentServer>,
+    /// The windows that aren't notes. One is taken out while it handles an event, so it can be given the app.
+    views: HashMap<WinId, Box<dyn View>>,
+    notes_list: WinId,
+    help: WinId,
+    api_keys: WinId,
+    /// One of Open Note's windows is the one in use.
+    active: bool,
+    /// A note file to open once started (a double-click on an .onote file).
+    note_file: Option<PathBuf>,
+    settings_error: Option<String>,
+    /// Last, so another copy can only start when everything above is gone.
+    _instance: Instance,
+}
+
+/// Runs the app; the process's exit code.
+pub fn start(args: Vec<String>) -> i32 {
+    let resumed = args.iter().any(|a| a == "--resume");
+    if resumed {
+        // Started as Windows began ending the session (see `session_ending`). If the PC really shuts
+        // down, this window-less process simply ends with it; if the shutdown was cancelled, it
+        // carries on after a pause and becomes Open Note again.
+        std::thread::sleep(RESUME_DELAY);
+    }
+    let (data, custom) = crate::data_directory(&args);
+    let id = single_instance::instance_id(&data.to_string_lossy());
+    let note_file = args
+        .iter()
+        .filter(|a| a.to_lowercase().ends_with(note_file::EXTENSION) && Path::new(a).is_file())
+        .find_map(|a| std::path::absolute(a).ok());
+    // One instance per data folder. Launching again asks the running instance for a new note;
+    // "--exit" asks it to save and quit (used when updating the app).
+    let file = note_file.as_ref().map(|f| f.to_string_lossy());
+    let launch = Launch { exit: args.iter().any(|a| a == "--exit"), resumed, note_file: file.as_deref() };
+    let mut instance = match single_instance::start(&id, &launch) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return 0,
+        Err(e) => {
+            crate::couldnt_start(&e.message(), &data);
+            return 1;
+        }
+    };
+    let heard = instance.listen(
+        || {
+            post(|a: &mut App| {
+                a.notes.create_note(Default::default());
+            })
+        },
+        || post(|a: &mut App| a.exit()),
+    );
+    log_panics(&data);
+
+    let (settings, settings_error) = AppSettings::load(&data);
+    let notes = heard.map_err(|e| e.message()).and_then(|()| NoteManager::new(NoteStore::new(&data), settings).map_err(|e| e.message));
+    let notes = match notes {
+        Ok(notes) => notes,
+        Err(reason) => {
+            log_error(&data, &reason);
+            crate::couldnt_start(&reason, &data);
+            return 1;
+        }
+    };
+    opennote_ui::run(move || {
+        let mut app = App {
+            data_directory: data,
+            custom_data_directory: custom,
+            ai: Arc::new(notes.settings.create_ai_corrector()),
+            notes,
+            speech: Speech::default(),
+            tray: None,
+            hotkeys: None,
+            _session: None,
+            _agents: None,
+            views: HashMap::new(),
+            notes_list: WinId::NONE,
+            help: WinId::NONE,
+            api_keys: WinId::NONE,
+            active: false,
+            note_file,
+            settings_error,
+            _instance: instance,
+        };
+        let settings = &app.notes.settings;
+        texts::use_language(settings.display_language());
+        if app.notes.is_first_run() && settings.ui_language.is_empty() {
+            let suggested = settings.display_language();
+            language_pick_window::open(&mut app, suggested); // ends in `language_picked`
+        } else {
+            app.go(&id);
+        }
+        app
+    });
+    0
+}
+
+impl App {
+    /// The very first start: the language Open Note speaks was chosen. One other than English is also
+    /// taken as your own language for Check with AI (someone picking English may well be learning it,
+    /// so then that is still guessed from Windows).
+    pub fn language_picked(&mut self, chosen: &'static Language) {
+        self.notes.settings.update(&self.data_directory, |x| {
+            x.ui_language = chosen.code.into();
+            if x.native_language.is_empty() && chosen != Language::english() {
+                x.native_language = chosen.code.into();
+            }
+        });
+        let id = single_instance::instance_id(&self.data_directory.to_string_lossy());
+        self.go(&id);
+    }
+
+    /// The rest of the start, once the display language is known.
+    fn go(&mut self, id: &str) {
+        texts::use_language(self.notes.settings.display_language());
+        self.ai = Arc::new(self.notes.settings.create_ai_corrector());
+        self.tray = Tray::new().map_err(|e| log_error(&self.data_directory, &e.message())).ok();
+        self.hotkeys = Hotkeys::new().ok();
+
+        self.notes.restore_windows();
+        if self.notes.settings.fade_when_inactive {
+            self.notes.set_faded(true); // starting in the background, with another app in front
+        }
+        self.configure_start_with_windows();
+        let warning = self.settings_error.take();
+        self.register_hotkeys(warning);
+        self._session = SessionEnd::watch(|| opennote_ui::run::with(App::session_ending)).ok();
+        self._agents = AgentServer::start(id, answer_agent).ok();
+
+        let read_failed = self.notes.settings.read_failed;
+        let seen = |x: &mut AppSettings| x.whats_new_seen = NoteManager::WHATS_NEW_ID.into();
+        // Someone who just installed Open Note sees how to use it before anything else.
+        if self.notes.is_first_run() {
+            self.notes.create_welcome_note();
+            later(App::toggle_help);
+            // A new install already has everything: no "what's new" note later.
+            if !read_failed {
+                self.notes.settings.update(&self.data_directory, seen);
+            }
+        }
+        // After an update, once: a note saying what changed. Only when settings.json has
+        // remembered it, so it can't come back (even after the note is deleted).
+        else if !read_failed
+            && self.notes.settings.whats_new_seen != NoteManager::WHATS_NEW_ID
+            && self.notes.settings.update(&self.data_directory, seen).is_none()
+        {
+            self.notes.create_whats_new_note();
+        }
+        if let Some(file) = self.note_file.take() {
+            later(move |a: &mut App| a.open_note_file(&file));
+        }
+        self.trim_soon(3.0);
+    }
+
+    // ---------- The windows that aren't notes ----------
+
+    /// Keeps a window's state until it is destroyed.
+    pub fn add_view(&mut self, win: WinId, view: Box<dyn View>) {
+        self.views.insert(win, view);
+    }
+
+    pub fn show_notes_list(&mut self) {
+        if !self.notes_list.exists() {
+            self.notes_list = notes_list_window::open(self);
+        }
+        // Back from being minimized, in front, with the cursor in the search box.
+        self.notes_list.show();
+        self.notes_list.activate();
+        if let Some(mut list) = self.views.remove(&self.notes_list) {
+            list.reopened(self);
+            self.views.insert(self.notes_list, list);
+        }
+    }
+
+    /// The list shortcut: opens the list, and closes it when it is the window in front. A list left
+    /// open behind other windows is brought to the front instead of being closed unseen.
+    pub fn toggle_notes_list(&mut self) {
+        if self.notes_list.visible() && self.notes_list.active() {
+            self.notes_list.destroy();
+        } else {
+            self.show_notes_list();
+        }
+    }
+
+    /// The AI languages and keys window (one at a time).
+    pub fn show_api_keys(&mut self) {
+        if !self.api_keys.exists() {
+            self.api_keys = api_keys_window::open(self);
+        }
+        self.api_keys.show();
+        self.api_keys.activate();
+    }
+
+    /// The guide card in the middle of the screen; the shortcut again closes it.
+    pub fn toggle_help(&mut self) {
+        if self.help.exists() {
+            self.event(self.help, &Event::CloseRequested);
+        } else {
+            self.help = help_window::open(self);
+            self.help.show();
+            self.help.activate();
+        }
+    }
+
+    /// Any change that a list of notes would show (text, state, color…).
+    pub fn notes_changed(&mut self) {
+        if let Some(mut list) = self.views.remove(&self.notes_list) {
+            list.notes_changed(self);
+            self.views.insert(self.notes_list, list);
+        }
+    }
+
+    // ---------- Settings ----------
+
+    /// Changes settings.json; says so on the tray icon when it can't be saved.
+    pub fn change_settings(&mut self, change: impl Fn(&mut AppSettings)) {
+        if let Some(error) = self.notes.settings.update(&self.data_directory, change) {
+            self.warn(t("Couldn't save the setting"), &error);
+        }
+    }
+
+    /// Changes the display language (from the how-to card); windows opened from now on use it.
+    pub fn set_ui_language(&mut self, language: &'static Language) {
+        texts::use_language(language);
+        self.change_settings(|x| x.ui_language = language.code.into());
+    }
+
+    /// Saves your language and the one you're learning; Check with AI, spell check and read aloud follow them at once.
+    pub fn save_languages(&mut self, native: &'static Language, learning: &'static Language) {
+        let error = self.notes.settings.update(&self.data_directory, |x| {
+            x.native_language = native.code.into();
+            x.learning_language = learning.code.into();
+        });
+        self.ai = Arc::new(self.notes.settings.create_ai_corrector());
+        self.notes.apply_languages();
+        if let Some(error) = error {
+            self.warn(t("Couldn't save the languages"), &error);
+        }
+    }
+
+    /// Saves checked keys to settings.json and starts using them right away; what went wrong, or None.
+    pub fn save_gemini_keys(&mut self, keys: &[String]) -> Option<String> {
+        let error = self.notes.settings.update(&self.data_directory, |x| x.gemini_api_keys = keys.to_vec());
+        self.ai = Arc::new(self.notes.settings.create_ai_corrector()); // usable now even if the file couldn't be written
+        error
+    }
+
+    /// The fade shortcut / tray item: turns "fade when inactive" on or off and shows the result right away.
+    pub fn toggle_fade_when_inactive(&mut self) {
+        let on = !self.notes.settings.fade_when_inactive;
+        let error = self.notes.settings.update(&self.data_directory, |x| x.fade_when_inactive = on);
+        // The shortcut is usually pressed while another app is in front.
+        self.notes.set_faded(on && !self.active);
+        let key = self.notes.settings.fade_hotkey.clone();
+        match (error, on) {
+            (Some(error), _) => self.warn(t("Couldn't save the setting"), &error),
+            (None, true) => self.info(t("Notes fade while you use other apps"), &t_with("Click a note to bring them back. {0} turns this off.", &[&key])),
+            (None, false) => self.info(t("Notes stay solid"), &t_with("{0} turns fading back on.", &[&key])),
+        }
+    }
+
+    /// Re-reads settings.json and re-registers the global shortcuts.
+    pub fn reload_settings(&mut self) {
+        let (mut fresh, error) = AppSettings::load(&self.data_directory);
+        let old = &self.notes.settings;
+        if fresh.read_failed {
+            // An unreadable file mustn't turn AI agents back on.
+            (fresh.allow_agents, fresh.note_style) = (old.allow_agents, old.note_style.clone());
+        }
+        // What only the app itself writes stays as it is, as does what the running copy already did.
+        fresh.read_failed = old.read_failed;
+        fresh.auto_start_configured = old.auto_start_configured;
+        fresh.start_menu_configured = old.start_menu_configured;
+        fresh.start_menu_shortcut_target = old.start_menu_shortcut_target.clone();
+        fresh.whats_new_seen = old.whats_new_seen.clone();
+        self.notes.settings = fresh;
+
+        texts::use_language(self.notes.settings.display_language());
+        if !self.notes.settings.fade_when_inactive {
+            self.notes.set_faded(false);
+        }
+        self.notes.refresh_topmost();
+        self.notes.apply_languages();
+        self.ai = Arc::new(self.notes.settings.create_ai_corrector());
+        if let Some(hotkeys) = &self.hotkeys {
+            hotkeys.unregister_all();
+        }
+        self.register_hotkeys(error);
+    }
+
+    fn register_hotkeys(&self, extra_warning: Option<String>) {
+        let Some(hotkeys) = &self.hotkeys else { return };
+        let s = &self.notes.settings;
+        let wanted: [(&str, fn(&mut App)); 9] = [
+            (&s.new_note_hotkey, |a| {
+                a.notes.create_note(Default::default());
+            }),
+            (&s.toggle_all_hotkey, App::toggle_all_notes),
+            (&s.notes_list_hotkey, App::toggle_notes_list),
+            (&s.api_keys_hotkey, App::show_api_keys),
+            (&s.pick_notes_hotkey, NoteManager::pick_selection),
+            (&s.saved_notes_hotkey, NoteManager::toggle_saved_selection),
+            (&s.help_hotkey, App::toggle_help),
+            (&s.quit_hotkey, App::quit_from_user),
+            (&s.fade_hotkey, App::toggle_fade_when_inactive),
+        ];
+        let problems: Vec<String> = extra_warning
+            .into_iter()
+            .chain(wanted.into_iter().filter_map(|(gesture, action)| {
+                if gesture.trim().is_empty() {
+                    return None; // disabled
+                }
+                let Some(g) = HotkeyGesture::try_parse(gesture) else {
+                    return Some(format!("{gesture}: {}", t("not a valid shortcut")));
+                };
+                (!hotkeys.register(g.modifiers, g.virtual_key, move || later(action))).then(|| format!("{gesture}: {}", t("already used by another app")))
+            }))
+            .collect();
+        if !problems.is_empty() {
+            let text = format!("{}\n{}", problems.join("\n"), t("Change them via the tray icon → Edit settings."));
+            self.warn(t("Some shortcuts are unavailable"), &text);
+        }
+    }
+
+    /// Ready to go without any setup. The first run turns on "Start with Windows" and puts Open Note
+    /// in the Start menu (so it can be found by name); every run keeps both pointing at the current
+    /// exe. A Store package gets both from its manifest instead.
+    fn configure_start_with_windows(&mut self) {
+        // A copy run on another data folder (--data, e.g. a portable or test copy) must not take over
+        // the main copy's entries. With unreadable settings, what the user turned off is unknown.
+        if AppIdentity::IS_LAB || packaging::is_packaged() || self.custom_data_directory || self.notes.settings.read_failed {
+            return;
+        }
+        // Not fatal: the app still runs, it just won't start by itself.
+        if self.notes.settings.auto_start_configured {
+            let _ = startup::refresh(AppIdentity::NAME);
+        } else if self.notes.settings.update(&self.data_directory, |x| x.auto_start_configured = true).is_none() {
+            let _ = startup::set_enabled(AppIdentity::NAME, true); // only once it's remembered, so turning it off sticks
+        }
+
+        // Writing a shortcut wakes up the Windows shell (handles, threads, memory), so it is only
+        // done on the first run and when the exe has moved, not at every start.
+        let exe = std::env::current_exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        let s = &self.notes.settings;
+        let moved = !s.start_menu_shortcut_target.eq_ignore_ascii_case(&exe);
+        if (!s.start_menu_configured || (moved && shortcut::exists())) && shortcut::write() {
+            self.notes.settings.update(&self.data_directory, |x| {
+                x.start_menu_configured = true;
+                x.start_menu_shortcut_target = exe.clone();
+            });
+        }
+    }
+
+    // ---------- Notes ----------
+
+    pub fn show_all_notes(&mut self) {
+        if !self.notes.bring_all_to_front() {
+            self.show_notes_list();
+        }
+    }
+
+    fn toggle_all_notes(&mut self) {
+        // Nothing on the desktop (every note is closed or archived): say so, rather than open the
+        // notes list, which belongs to its own shortcut.
+        if !self.notes.toggle_all() {
+            let s = &self.notes.settings;
+            let text = format!("{}: {}\n{}: {}", s.new_note_hotkey, t("new note"), s.notes_list_hotkey, t("all notes and archive"));
+            self.info(t("No notes on the desktop"), &text);
+        }
+    }
+
+    /// Opens an .onote file as a new note; says so on the tray icon when it can't.
+    pub fn open_note_file(&mut self, path: &Path) {
+        let read = || -> Result<Vec<u8>, FileError> {
+            let not_one = || FileError { unauthorized: false, message: t("This isn't an Open Note file.").into() };
+            if std::fs::metadata(path).map_err(|e| FileError::new(&e, path))?.len() > note_file::MAX_BYTES {
+                return Err(not_one());
+            }
+            std::fs::read(path).map_err(|e| FileError::new(&e, path))
+        };
+        if let Err(e) = read().and_then(|bytes| self.notes.import_note(&bytes)) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            self.warn(&t_with("Couldn't open {0}", &[&name]), &e.message);
+        }
+    }
+
+    /// Tray menu: pick an .onote file and open it as a note.
+    pub fn choose_note_file(&mut self) {
+        let (name, pattern) = (t("Open Note note").to_string(), format!("*{}", note_file::EXTENSION));
+        outside(
+            move || dialogs::open_files(None, &[(&format!("{name} ({pattern})"), &pattern)], true),
+            |a: &mut App, files| {
+                for file in files {
+                    a.open_note_file(&file);
+                }
+            },
+        );
+    }
+
+    // ---------- Messages, memory, the end ----------
+
+    pub fn warn(&self, title: &str, text: &str) {
+        if let Some(tray) = &self.tray {
+            tray.icon.show_warning(title, text);
+        }
+    }
+
+    pub fn info(&self, title: &str, text: &str) {
+        if let Some(tray) = &self.tray {
+            tray.icon.show_info(title, text);
+        }
+    }
+
+    /// The notes couldn't be saved (told once per streak of failures).
+    pub fn save_failed(&mut self, reason: &str) {
+        self.warn(t("Open Note couldn't save"), &format!("{reason}\n{}", t("Your notes are kept in memory and saving will be retried.")));
+    }
+
+    /// Gives idle memory back to Windows once the app has been left alone for this many seconds.
+    pub fn trim_soon(&self, seconds: f64) {
+        time::timer((WinId::NONE, "trim"), seconds * 1000.0, |a: &mut App| {
+            // In use again: trimming now would make the next keystrokes wait; the next switch away trims.
+            if !a.active {
+                opennote_ui::run::release_bitmaps();
+                memory::trim();
+            }
+        });
+    }
+
+    /// The tray's Exit and the quit shortcut. When the notes can't be saved (full disk, folder not
+    /// writable), ask before quitting would lose the latest changes.
+    pub fn quit_from_user(&mut self) {
+        match self.notes.try_save() {
+            Ok(()) => self.exit(),
+            Err(reason) => {
+                let text = t_with("Open Note couldn't save your latest changes ({0}). Quit anyway? Those changes will be lost.", &[&reason]);
+                outside(
+                    move || dialogs::ask_yes_no(None, AppIdentity::NAME, &text),
+                    |a: &mut App, yes| {
+                        if yes {
+                            a.exit();
+                        }
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn exit(&mut self) {
+        self.speech.stop();
+        self.notes.shutdown();
+        self._agents = None;
+        self.hotkeys = None;
+        self.tray = None;
+        quit();
+    }
+
+    /// Windows asks whether the session may end. Another app may then block the shutdown and the PC
+    /// just goes to sleep instead: save, and leave a helper behind that restarts Open Note then.
+    fn session_ending(&mut self) {
+        self.exit();
+        system::leave_resume_helper(&self.data_directory.to_string_lossy());
+    }
+}
+
+impl Application for App {
+    fn event(&mut self, win: WinId, e: &Event) -> bool {
+        if let Event::AppActive(on) = *e {
+            self.active = on;
+            if on {
+                time::cancel((WinId::NONE, "trim"));
+                self.notes.set_faded(false);
+            } else {
+                // When you go back to other apps, give idle memory back to Windows.
+                self.trim_soon(10.0);
+                if self.notes.settings.fade_when_inactive {
+                    self.notes.set_faded(true);
+                }
+            }
+            return true;
+        }
+        let Some(mut view) = self.views.remove(&win) else { return NoteManager::event(self, win, e) };
+        let handled = view.event(self, e);
+        if matches!(e, Event::Destroyed) {
+            self.trim_soon(2.0);
+        } else {
+            self.views.insert(win, view);
+        }
+        handled
+    }
+
+    fn paint(&mut self, win: WinId, c: &Canvas) {
+        match self.views.get_mut(&win) {
+            Some(view) => view.paint(c),
+            None => self.notes.paint(win, c),
+        }
+    }
+}
+
+// ---------- AI agents on this PC (Services/AgentServer.cs) ----------
+
+/// On the pipe's thread: the UI thread does it, this one waits for the answer.
+fn answer_agent(command: Command) -> Reply {
+    let (answer, answered) = mpsc::channel();
+    post(move |a: &mut App| {
+        let reply = match command {
+            Command::OpenFile(file) => {
+                a.open_note_file(Path::new(&file));
+                Reply { code: 0, output: String::new() }
+            }
+            Command::Run { args, cwd } => {
+                let (code, output) = AgentCommands::run(&args, &cwd, a);
+                Reply { code, output }
+            }
+        };
+        let _ = answer.send(reply);
+    });
+    answered.recv().unwrap_or_else(|_| Reply { code: 1, output: "Open Note couldn't do that: it is closing.".into() })
+}
+
+impl AgentNotes for App {
+    fn notes(&self) -> &[Note] {
+        self.notes.notes()
+    }
+
+    fn settings(&self) -> &AppSettings {
+        &self.notes.settings
+    }
+
+    fn picture_path(&self, relative_path: &str) -> Option<String> {
+        self.notes.images.full_path(relative_path).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    fn save_picture(&mut self, file: &str) -> Result<String, PictureError> {
+        crate::views::picture_view::save_file(&self.notes.images, Path::new(file))
+    }
+
+    fn create(&mut self, heading: &str, text: &str, color: &str) -> Note {
+        let new = crate::note_manager::NewNote { text: text.into(), heading: heading.into(), color: Some(color.into()), activate: false, ..Default::default() };
+        let id = self.notes.create_note(new);
+        self.notes.note(id).expect("just made").clone()
+    }
+
+    fn append(&mut self, note: Guid, text: &str) {
+        self.notes.append_text(note, text);
+    }
+
+    fn save_style(&mut self, style: &str) -> Option<String> {
+        self.notes.settings.update(&self.data_directory, |x| x.note_style = style.into())
+    }
+}
+
+// ---------- error.log ----------
+
+/// Never lose notes to a bug: what went wrong goes to error.log (the toolkit keeps the app running).
+fn log_panics(data: &Path) {
+    let data = data.to_path_buf();
+    std::panic::set_hook(Box::new(move |info| log_error(&data, &format!("{info}\n{}", std::backtrace::Backtrace::force_capture()))));
+}
+
+/// Appends to error.log, starting it over once it passes 1 MB.
+pub fn log_error(data: &Path, what: &str) {
+    use std::io::Write;
+    let file = data.join("error.log");
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 1_000_000) {
+        let _ = std::fs::remove_file(&file);
+    }
+    if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+        let _ = write!(log, "[{}] {what}\n\n", opennote_core::DateTime::utc_now().to_iso());
+    }
+}
