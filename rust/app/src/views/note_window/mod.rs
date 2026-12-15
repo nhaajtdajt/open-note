@@ -262,6 +262,10 @@ impl NoteWindow {
             return n.paint(c);
         }
         let (x, y) = (self.squeeze[0].get(), self.squeeze[1].get());
+        if self.motion.paint_pull(c, x, y) {
+            return;
+        }
+        self.motion.drawn_scale = [x, y];
         c.opacity(self.faded.get(), |c| {
             if (x, y) == (1.0, 1.0) {
                 self.paint_note(note, data, c);
@@ -432,7 +436,7 @@ impl NoteWindow {
                 _ if self.grouped() && self.tabs.contains(at) => Part::Tabs,
                 _ => Part::Header,
             }
-        } else if self.media.recording() && b.record_bar.contains(at) {
+        } else if self.media.recording() && self.media.contains(b.record_bar, at) {
             Part::RecordBar
         } else if b.text.contains(at) {
             Part::Text
@@ -808,7 +812,10 @@ fn window_event(app: &mut App, id: Guid, e: &Event) {
             update_tabs(m, id);
         }
         Event::ScaleChanged => update_chrome(m, id, false),
-        Event::Hidden => finish_recording(m, id, true), // never a microphone left on that nobody sees
+        Event::Hidden => {
+            finish_recording(m, id, true);
+            motion::end_motion(m, id);
+        }
         Event::CloseRequested => m.close_note(id),      // Alt+F4 and similar: it stays in the list, never lost
         Event::MouseLeave => {
             w.hovered = false;
@@ -885,9 +892,9 @@ fn mouse_move(app: &mut App, id: Guid, e: &Event, at: Point) -> bool {
         }
     }
     all_buttons(w, e);
-    tabs::event(app, id, e);
-    media::event(app, id, e);
-    to_editors(app, id, e)
+    let tab = tabs::event(app, id, e);
+    let record = media::event(app, id, e);
+    tab || record || to_editors(app, id, e)
 }
 
 pub fn star_tip(note: &Note) -> &'static str {
@@ -895,6 +902,9 @@ pub fn star_tip(note: &Note) -> &'static str {
 }
 
 fn mouse_down(app: &mut App, id: Guid, e: &Event, at: Point, button: Button, clicks: u32) -> bool {
+    if app.notes.window(id).is_some_and(|w| w.motion.swallowing()) {
+        return true;
+    }
     stop_motion(&mut app.notes, id); // grabbing a note that is still sliding stops it
     let m = &mut app.notes;
     let Some(w) = m.window(id) else { return false };

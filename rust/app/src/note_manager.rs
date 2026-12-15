@@ -150,11 +150,19 @@ impl NoteManager {
         if from != to {
             self.take_place(self.spot(from), to);
             self.open_window(to, activate, None, None);
+            self.draw_before_hiding(to);
             self.hide_behind(from);
         } else {
             self.open_window(to, activate, None, None);
         }
         self.note_moved();
+    }
+
+    fn draw_before_hiding(&mut self, note: Guid) {
+        if let Some(win) = self.window(note).map(|w| w.win) {
+            win.invalidate();
+            win.paint_before_next_job();
+        }
     }
 
     /// Hides a tab that isn't in front any more, once the new one has been drawn, so the desktop never flashes through.
@@ -200,8 +208,9 @@ impl NoteManager {
         }
         note_window::move_to_saved_place(self, front);
         note_window::update_tabs(self, front);
-        self.hide_behind(host);
         note_window::land(self, front);
+        self.draw_before_hiding(front);
+        self.hide_behind(host);
         self.changed();
     }
 
@@ -220,10 +229,16 @@ impl NoteManager {
             self.take_place(spot, next);
             self.open_window(next, false, None, None);
             note_window::update_tabs(self, next);
+            self.draw_before_hiding(next);
+            later(move |a: &mut App| a.notes.finish_detach(note, mouse));
         } else {
             self.take_place(spot, note);
             note_window::update_tabs(self, front);
+            self.finish_detach(note, mouse);
         }
+    }
+
+    fn finish_detach(&mut self, note: Guid, mouse: Option<PixelPoint>) {
         if let Some(n) = self.note_mut(note) {
             (n.x, n.y) = match mouse {
                 Some(spot) => (spot.x - 70, spot.y - 36),
@@ -287,11 +302,24 @@ impl NoteManager {
                 self.take_place(spot, next);
                 if showing {
                     self.open_window(next, true, None, None);
+                    self.draw_before_hiding(next);
                 }
             }
             note_window::update_tabs(self, next);
         }
-        self.close_window(note);
+        if front && showing && tabs.len() > 1 {
+            let old = self.window(note).map(|w| w.win);
+            later(move |a: &mut App| {
+                let m = &mut a.notes;
+                if m.note(note).is_none_or(|n| n.state != NoteState::Visible)
+                    && old.is_some_and(|old| m.window(note).is_some_and(|w| w.win == old))
+                {
+                    m.close_window(note);
+                }
+            });
+        } else {
+            self.close_window(note);
+        }
         self.changed();
     }
 
@@ -570,6 +598,12 @@ impl NoteManager {
             self.close_window(id);
         }
         let _ = self.try_save(); // a title being renamed is only committed as its window closes
+    }
+
+    pub fn finish_inputs(&mut self) {
+        for id in self.window_ids() {
+            note_window::finish_input(self, id);
+        }
     }
 
     /// Opens a note's window, shows it and, with `activate`, gives it the keyboard.

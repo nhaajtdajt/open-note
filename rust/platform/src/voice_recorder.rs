@@ -109,17 +109,28 @@ impl VoiceRecorder {
 
     /// Stops and finishes the file (dropping the recorder does the same).
     pub fn stop(self) {}
+
+    /// Stops, drains the last buffer and reports the finalized duration and any write failure.
+    pub fn finish(mut self) -> (Duration, Option<RecordError>) {
+        self.join();
+        (self.length(), self.failed())
+    }
 }
 
 impl Drop for VoiceRecorder {
     fn drop(&mut self) {
+        self.join();
+    }
+}
+
+impl VoiceRecorder {
+    fn join(&mut self) {
+        let Some(thread) = self.thread.take() else { return };
         self.shared.stop.store(true, Ordering::Relaxed);
         unsafe {
             let _ = SetEvent(self.shared.ready.0);
         }
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        let _ = thread.join();
     }
 }
 
