@@ -1,7 +1,7 @@
 //! The text being edited: lines of styled text or one attachment, the selection, and undo.
 
 use super::words;
-use crate::gfx::{Canvas, Color, Point, Rect, Size};
+use crate::gfx::{Canvas, Color, Point, Rect, Size, TextStyle};
 use opennote_core::checklist;
 use opennote_core::{inline_markup, StyledSpan};
 use std::cell::RefCell;
@@ -65,6 +65,13 @@ pub trait Attachment {
     fn file(&self) -> Option<PathBuf>;
     /// How big it is where `width` is free. `scale`: device pixels per DIP.
     fn size(&self, width: f32, scale: f32) -> Size;
+    fn size_with_text(&self, width: f32, scale: f32, _text: TextStyle) -> Size {
+        self.size(width, scale)
+    }
+    /// Pictures measure again when selection changes the thickness of their frame.
+    fn size_selected(&self, width: f32, scale: f32, text: TextStyle, _selected: bool) -> Size {
+        self.size_with_text(width, scale, text)
+    }
     /// `ink`: the color of the note's text.
     fn paint(&self, c: &Canvas, r: Rect, selected: bool, ink: Color);
     /// A click; true when it was on a control (play, the timeline…), which then gets [`Attachment::drag`] until the button is up.
@@ -76,6 +83,8 @@ pub trait Attachment {
     fn hover(&mut self, _at: Option<Point>, _size: Size) -> bool {
         false
     }
+    /// The editor scrolled this line out of view.
+    fn scrolled_away(&self) {}
     /// Stops playing and lets go of the file: the note is closing, or another tab is shown.
     fn stop(&mut self) {}
     /// A double-click opens its file.
@@ -683,9 +692,10 @@ impl Document {
         let (mut a, mut b) = (a, b);
         for i in (a.line..=b.line).rev() {
             let inside = (i > a.line || a.at == 0) && (i < b.line || b.at > 0);
-            if self.lines[i].embed.is_none() || !inside {
+            let Some(embed) = self.lines[i].embed.as_ref().filter(|_| inside) else {
                 continue;
-            }
+            };
+            embed.borrow_mut().stop();
             self.change.forget = true;
             self.change.step = None;
             self.version += 1;

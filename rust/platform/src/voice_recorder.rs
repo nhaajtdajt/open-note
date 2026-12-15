@@ -7,18 +7,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use opennote_core::wave_file::{header, peak, BYTES_PER_SECOND, SAMPLE_RATE};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::Foundation::WAIT_OBJECT_0;
 
 use crate::single_instance::Handle;
 
-// Core's WaveFile: 16 kHz mono 16-bit (plays everywhere, about 2 MB a minute).
-const SAMPLE_RATE: u32 = 16000;
-const BYTES_PER_SECOND: u32 = SAMPLE_RATE * 2;
-
 const BUFFERS: usize = 6;
-const BUFFER_BYTES: usize = BYTES_PER_SECOND as usize / 20; // 50 ms each
+const BUFFER_BYTES: usize = BYTES_PER_SECOND / 20; // 50 ms each
 const HEADER_DONE: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,8 +71,8 @@ impl VoiceRecorder {
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: 1,
-            nSamplesPerSec: SAMPLE_RATE,
-            nAvgBytesPerSec: BYTES_PER_SECOND,
+            nSamplesPerSec: SAMPLE_RATE as u32,
+            nAvgBytesPerSec: BYTES_PER_SECOND as u32,
             nBlockAlign: 2,
             wBitsPerSample: 16,
             cbSize: 0,
@@ -232,33 +229,9 @@ impl WavWriter {
 
     fn finish(mut self) -> io::Result<()> {
         self.file.seek(SeekFrom::Start(0))?;
-        self.file.write_all(&header(self.bytes))?;
+        self.file.write_all(&header(self.bytes as i32))?;
         self.file.sync_all()
     }
-}
-
-/// The 44-byte header for `data_bytes` bytes of samples (Core's WaveFile.Header).
-fn header(data_bytes: u32) -> Vec<u8> {
-    let mut h = Vec::with_capacity(44);
-    h.extend(b"RIFF");
-    h.extend((36 + data_bytes).to_le_bytes());
-    h.extend(b"WAVEfmt ");
-    h.extend(16u32.to_le_bytes());
-    h.extend(1u16.to_le_bytes()); // PCM
-    h.extend(1u16.to_le_bytes()); // mono
-    h.extend(SAMPLE_RATE.to_le_bytes());
-    h.extend(BYTES_PER_SECOND.to_le_bytes());
-    h.extend(2u16.to_le_bytes());
-    h.extend(16u16.to_le_bytes());
-    h.extend(b"data");
-    h.extend(data_bytes.to_le_bytes());
-    h
-}
-
-/// The loudest sample in a block of 16-bit samples, 0 to 1 (Core's WaveFile.Peak).
-fn peak(samples: &[u8]) -> f64 {
-    let max = samples.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap_or(0);
-    max as f64 / 32768.0
 }
 
 #[cfg(test)]
@@ -280,21 +253,13 @@ mod tests {
         file.add(&[]).unwrap();
         file.finish().unwrap();
         let written = std::fs::read(&path).unwrap();
-        assert_eq!(written[..44], header(sound.len() as u32)[..]);
+        assert_eq!(written[..44], header(sound.len() as i32)[..]);
         assert_eq!(written[4..8], (written.len() as u32 - 8).to_le_bytes());
         assert_eq!(written[44..], sound[..]);
         assert!(WavWriter::create(&path).is_err(), "never over an existing file");
         // Windows reads the length we meant: 2400 samples at 16 kHz.
         assert_eq!(crate::shell_media::length(&path), Duration::from_millis(150));
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn peaks() {
-        let bytes = |v: &[i16]| v.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>();
-        assert_eq!(peak(&bytes(&[0, 100, -16384, 5])), 0.5);
-        assert_eq!(peak(&bytes(&[i16::MIN])), 1.0);
-        assert_eq!(peak(&[]), 0.0);
     }
 
     /// Opens the microphone for under a second, so it only runs when asked for: `cargo test -- --ignored microphone`.
@@ -312,7 +277,7 @@ mod tests {
                 let size = std::fs::metadata(&path).unwrap().len();
                 println!("{length:?} {failed:?} {size} bytes");
                 assert!(failed.is_none() && length > Duration::from_millis(100) && size >= 44 + 3200);
-                assert_eq!(std::fs::read(&path).unwrap()[..44], header(size as u32 - 44)[..]);
+                assert_eq!(std::fs::read(&path).unwrap()[..44], header(size as i32 - 44)[..]);
             }
         }
         std::fs::remove_dir_all(dir).unwrap();

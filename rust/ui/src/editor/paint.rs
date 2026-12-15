@@ -9,6 +9,11 @@ impl Editor {
     pub fn paint(&mut self, c: &Canvas) {
         self.refresh();
         let shown = self.layout.lines_between(self.scroll.y, self.scroll.y + self.view.h);
+        let gone = self.shown.clone().filter(|i| !shown.contains(i)).filter_map(|i| self.doc.lines().get(i)?.embed());
+        for embed in gone {
+            embed.borrow().scrolled_away();
+        }
+        self.shown = shown.clone();
         c.clip(self.view, |c| self.paint_text(c, shown.clone()));
         self.layout.trim(&mut self.doc, shown);
         for bar in [&self.bar, &self.across] {

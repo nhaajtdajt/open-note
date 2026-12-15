@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+opennote-core = { path = "../core" }
 serde_json = "1"
 # Part of `windows` (it re-exports it); named because the #[implement] macro expands to `::windows_core`.
 windows-core = "0.62"

@@ -32,6 +32,7 @@ version = "3.0.0"
 name = "opennote-platform"
 version = "3.0.0"
 dependencies = [
+ "opennote-core",
  "serde_json",
  "windows",
  "windows-core",

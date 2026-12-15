@@ -8,7 +8,7 @@ mod shadow;
 mod text;
 
 pub use geom::*;
-pub use image::{decode, decode_file, probe, Image, PictureInfo, Pixels};
+pub use image::{decode, decode_file, encode_png_file, probe, Image, PictureInfo, Pixels};
 pub use path::Path;
 pub use text::*;
 pub use windows_numerics::Matrix3x2 as Matrix;

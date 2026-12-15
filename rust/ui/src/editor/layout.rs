@@ -78,6 +78,7 @@ pub(super) struct Cache {
     single: Option<f32>,
     pub height: f32,
     laid: Option<Laid>,
+    selected: bool,
 }
 
 /// Lays a document out for a width. `epoch` counts the changes of look.
@@ -130,25 +131,26 @@ impl Layout {
             let width = self.area(doc.line(i));
             let cache = &doc.line(i).cache;
             let fits = cache.width == width || cache.single.is_some_and(|w| w <= width && w <= cache.width);
-            if cache.epoch != self.epoch || !fits {
-                self.lay(doc.line_mut(i), width);
+            let selected = selected_picture(doc, i);
+            if cache.epoch != self.epoch || !fits || cache.selected != selected {
+                self.lay(doc.line_mut(i), width, selected);
             }
             top += doc.line(i).cache.height;
         }
         self.tops.push(top);
     }
 
-    fn lay(&self, line: &mut Line, width: f32) {
+    fn lay(&self, line: &mut Line, width: f32, selected: bool) {
         if let Some(embed) = &line.embed {
             // The row follows the attachment (WPF's MaxHeight stacking), which has a margin of 3 above and below.
-            let height = (embed.borrow().size(self.embed_width, self.scale).h + 6.0).max(self.look.text.height());
-            line.cache = Cache { epoch: self.epoch, width, single: None, height, laid: None };
+            let height = (embed.borrow().size_selected(self.embed_width, self.scale, self.look.text, selected).h + 6.0).max(self.look.text.height());
+            line.cache = Cache { epoch: self.epoch, width, single: None, height, laid: None, selected };
             return;
         }
         let laid = self.lay_text(line, width);
         let height = laid.rows.last().map_or(0.0, |r| r.top + r.height);
         let single = (laid.rows.len() == 1).then_some(laid.text.size.w);
-        line.cache = Cache { epoch: self.epoch, width, single, height, laid: Some(laid) };
+        line.cache = Cache { epoch: self.epoch, width, single, height, laid: Some(laid), selected: false };
     }
 
     fn lay_text(&self, line: &Line, width: f32) -> Laid {
@@ -252,7 +254,7 @@ impl Layout {
     /// An attachment's box, from the top left corner of the text.
     pub fn embed_box(&self, doc: &Document, line: usize) -> Option<Rect> {
         let l = doc.line(line);
-        let size = l.embed.as_ref()?.borrow().size(self.embed_width, self.scale);
+        let size = l.embed.as_ref()?.borrow().size_selected(self.embed_width, self.scale, self.look.text, l.cache.selected);
         Some(Rect::new(self.indent(l), self.tops[line] + 3.0, size.w, size.h))
     }
 
@@ -409,4 +411,10 @@ impl Layout {
         let f = font(self.look.text.fonts);
         row_height * f.ascent / f.spacing
     }
+}
+
+fn selected_picture(doc: &Document, line: usize) -> bool {
+    let sel = doc.sel;
+    sel.start() <= Pos::new(line, 0) && sel.end() >= Pos::new(line, 1)
+        && doc.line(line).embed().is_some_and(|e| e.borrow().is_picture())
 }

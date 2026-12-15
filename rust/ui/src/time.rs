@@ -165,8 +165,14 @@ struct Timer {
 }
 
 struct Frames {
-    key: TimerKey,
+    key: (WinId, FrameName),
     call: AppFnMut,
+}
+
+#[derive(PartialEq)]
+enum FrameName {
+    Name(&'static str),
+    Instance(u64),
 }
 
 #[derive(Default)]
@@ -200,7 +206,7 @@ pub(crate) fn timer_raw(key: TimerKey, ms: f64, call: AppFn) {
 pub fn cancel(key: TimerKey) {
     let s = &run::ui().time;
     s.timers.borrow_mut().retain(|t| t.key != key);
-    s.frames.borrow_mut().retain(|f| f.key != key);
+    s.frames.borrow_mut().retain(|f| f.key != (key.0, FrameName::Name(key.1)));
     arm();
 }
 
@@ -210,6 +216,19 @@ pub fn frames<A: Application>(key: TimerKey, call: impl FnMut(&mut A) -> bool + 
 }
 
 pub(crate) fn frames_raw(key: TimerKey, call: AppFnMut) {
+    add_frames((key.0, FrameName::Name(key.1)), call);
+}
+
+/// Each attachment has its own callback, even when they share a window.
+pub fn attachment_frames<A: Application>(win: WinId, id: u64, call: impl FnMut(&mut A) -> bool + 'static) {
+    add_frames((win, FrameName::Instance(id)), erase_mut(call));
+}
+
+pub fn cancel_attachment_frames(win: WinId, id: u64) {
+    run::ui().time.frames.borrow_mut().retain(|f| f.key != (win, FrameName::Instance(id)));
+}
+
+fn add_frames(key: (WinId, FrameName), call: AppFnMut) {
     let s = &run::ui().time;
     let mut frames = s.frames.borrow_mut();
     frames.retain(|f| f.key != key);
