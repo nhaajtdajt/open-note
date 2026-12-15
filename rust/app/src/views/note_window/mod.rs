@@ -143,6 +143,7 @@ enum Part {
     Star,
     Title,
     Pin,
+    Mic,
     Menu,
     Close,
     Tabs,
@@ -169,6 +170,7 @@ pub struct NoteWindow {
     pub boxes: Boxes,
     star: Press,
     pin: widgets::Button,
+    mic: widgets::Button,
     menu: widgets::Button,
     close: widgets::Button,
     buttons_shown: Anim,
@@ -231,6 +233,7 @@ impl NoteWindow {
             boxes: Boxes::default(),
             star: Press::default(),
             pin: button(PIN, ""),
+            mic: button('\u{E720}', "Record voice (Ctrl+Shift+R)"),
             menu: button('\u{E712}', "Note options"),
             close: button('\u{E8BB}', "Close note (Ctrl+W)"),
             buttons_shown: Anim::fixed(0.0),
@@ -314,15 +317,17 @@ impl NoteWindow {
                 gone.set_rect(Rect::default());
             }
             self.menu.set_rect(button(1.0));
+            self.mic.set_rect(button(2.0));
             self.star.rect = Rect::default();
-            w
+            w * 2.0
         } else {
             self.close.set_rect(button(1.0));
             self.menu.set_rect(button(2.0));
             self.pin.set_rect(button(3.0));
+            self.mic.set_rect(button(4.0));
             let (out, size) = (c.snap(12.0), c.snap(mark::BUTTON));
             self.star.rect = Rect::new(glass.x - out, glass.y - out, size, size);
-            w * 3.0
+            w * 4.0
         };
         self.boxes.column = Rect::new(left, row.y, (right - buttons - left).max(0.0), row.h);
         (self.boxes.glass, self.boxes.header) = (glass, header);
@@ -373,13 +378,19 @@ impl NoteWindow {
             c.opacity(shown, |c| self.close.paint(c));
         }
 
+        let recording = self.media.recording();
+        self.mic.look = ButtonLook::Icon { size: 10.0, ink: if recording { Color::hex(0xE5484D) } else { ink } };
+        t(if recording { "Stop recording" } else { "Record voice (Ctrl+Shift+R)" }).clone_into(&mut self.mic.tip);
+        let mic_shown = if recording { 1.0 } else { shown * (0.5 / 0.75) };
+        c.opacity(mic_shown, |c| self.mic.paint(c));
+
         // The text, and below it when the note was created (small and quiet) or the recording bar.
         let (fonts, size) = font_of(note);
         let leading = c.snap(15.0);
         let wide = (glass.w - c.snap(29.0)).max(1.0);
         let made = system::format_short((note.created_utc.ticks - 621_355_968_000_000_000) / 10_000);
         let made = Text::new(&made, &TextStyle::new(fonts, (size * 0.86).clamp(10.5, 14.0)), Fit::Trim(wide));
-        let below = if self.media.recording() { 56.0 } else { c.snap(made.size.h) + c.snap(7.0) };
+        let below = if recording { 56.0 } else { c.snap(made.size.h) + c.snap(7.0) };
         let bottom = c.snap(glass.bottom() - below).max(header.bottom());
         self.boxes.text = Rect::new(glass.x, header.bottom(), glass.w, bottom - header.bottom());
         if note.text.is_empty() {
@@ -388,7 +399,7 @@ impl NoteWindow {
         }
         self.editor.set_rect(self.boxes.text);
         self.editor.paint(c);
-        if self.media.recording() {
+        if recording {
             self.boxes.record_bar = Rect::new(glass.x + 8.0, bottom + 2.0, glass.w - 16.0, 46.0);
             self.media.paint(self.boxes.record_bar, &p, c);
         } else {
@@ -427,7 +438,7 @@ impl NoteWindow {
         let place = match self.tabs.title_place() {
             Some(over_its_tab) => over_its_tab,
             // Half the bar: the rest stays free to grab the note.
-            None => Rect { w: (column.w / 2.0).max(90.0), ..column.pad(0.0, 5.0, 0.0, 5.0) },
+            None => Rect { w: (column.w / 2.0).max(90.0).min(column.w), ..column.pad(0.0, 5.0, 0.0, 5.0) },
         };
         let Some(title) = &mut self.title else { return };
         let place = place.snap(c.scale());
@@ -450,6 +461,7 @@ impl NoteWindow {
         } else if b.header.contains(at) {
             match () {
                 _ if on(&self.pin) => Part::Pin,
+                _ if on(&self.mic) => Part::Mic,
                 _ if on(&self.menu) => Part::Menu,
                 _ if on(&self.close) => Part::Close,
                 _ if self.grouped() && self.tabs.contains(at) => Part::Tabs,
@@ -863,7 +875,7 @@ fn window_event(app: &mut App, id: Guid, e: &Event) {
 
 fn all_buttons(w: &mut NoteWindow, e: &Event) {
     w.star.event(w.win, e);
-    for b in [&mut w.pin, &mut w.menu, &mut w.close] {
+    for b in [&mut w.pin, &mut w.mic, &mut w.menu, &mut w.close] {
         b.event(w.win, e);
     }
 }
@@ -947,7 +959,7 @@ fn mouse_down(app: &mut App, id: Guid, e: &Event, at: Point, button: Button, cli
         (Part::Title, _) => return to_editors(app, id, e),
         (_, Button::Right | Button::Middle) => return false,
         (Part::RecordBar, _) => return media::event(app, id, e),
-        (Part::Star | Part::Pin | Part::Menu | Part::Close, _) => all_buttons(w, e),
+        (Part::Star | Part::Pin | Part::Mic | Part::Menu | Part::Close, _) => all_buttons(w, e),
         // A drag moves the note; a click on the title that doesn't move it renames the note (after a short
         // wait, see `size::schedule_rename`); a double-click toggles between the normal size and the last size.
         (Part::Header, _) if clicks >= 2 => {
@@ -990,7 +1002,7 @@ fn mouse_up(app: &mut App, id: Guid, e: &Event, at: Point, button: Button) -> bo
     if button == Button::Right {
         match part {
             Part::Tabs => return tabs::event(app, id, e),
-            Part::Header | Part::Pin | Part::Menu | Part::Close => menus::open_menu(app, id, None),
+            Part::Header | Part::Pin | Part::Mic | Part::Menu | Part::Close => menus::open_menu(app, id, None),
             Part::Text => menus::open_text_menu(app, id, Some(at)),
             _ => return false,
         }
@@ -1006,6 +1018,10 @@ fn mouse_up(app: &mut App, id: Guid, e: &Event, at: Point, button: Button) -> bo
         mark::open_picker(&mut app.notes, id, below);
     } else if w.pin.event(win, e) {
         app.notes.toggle_in_selection(id);
+    } else if w.mic.press.held && button == Button::Left {
+        if w.mic.event(win, e) {
+            media::toggle_recording(app, id);
+        }
     } else if w.menu.event(win, e) {
         let below = w.menu.press.rect;
         menus::open_menu(app, id, Some(below));
