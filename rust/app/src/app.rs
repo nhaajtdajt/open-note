@@ -666,6 +666,10 @@ pub fn log_error(data: &Path, what: &str) {
 }
 
 #[cfg(test)]
+#[path = "../../tools/handles_cases.rs"]
+mod handles_cases;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use opennote_ui::run;

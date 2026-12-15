@@ -184,6 +184,16 @@ fn find<T: 'static>(id: u64) -> Option<Rc<RefCell<T>>> {
     VIEWS.with(|views| views.borrow().get(&id)?.upgrade()?.downcast().ok())
 }
 
+#[cfg(test)]
+pub(crate) fn playing_in(win: WinId) -> bool {
+    AUDIBLE.with(|active| active.borrow().as_ref().is_some_and(|(owner, _, player)| {
+        *owner == win && player.upgrade().is_some_and(|player| {
+            let state = player.borrow();
+            state.opened && state.playing
+        })
+    }))
+}
+
 #[derive(Default)]
 pub(super) struct Playing {
     pub player: Option<MediaPlayer>,
