@@ -49,3 +49,11 @@ Known differences to list at the end: no accessibility tree for screen readers, 
 - `D:\onl-handoff`: the briefs given for each part, Codex logs and session histories, `run.sh <job> <model> <effort>` (its paths point to the folder it lies in; put it next to the briefs).
 - Codex loses its connection again and again once a session holds several megabytes of pictures: start a fresh session with a short written hand-over instead of resuming, and have it look at few pictures.
 - `D:\onl-target` (6.6 GB) can be deleted at any time; it only costs a rebuild.
+
+## Update 2026-12-15 (second day)
+
+All branches are merged into `lab/3.0`: the Rust app opens real notes with the same windows as the C# (about 1.3 % of pixels differ), uses ~15 MB private memory against ~58 MB for the C# lab, and 0 % CPU at rest. An independent review (`D:\onl-handoff\review-report.md`, 26 findings) was fixed on `lab/rust-fixes` and merged. The stress/soak/disk/media job runs on `lab/rust-stress` (worktree `D:\onl-wt\stress`), not yet merged.
+
+**Bugs the review found that the C# app has too** (the C# was the model, so they are in the shipped 2.0.0 as well, check before the next release): startup cleanup following a junction and deleting files outside the data folder; two copies running on one data folder through different spellings of its path; `--exit` quitting after a failed save; a newer-version `notes.json` rewritten in the old schema; a completed temp save lost after a crash; export overwriting an existing `.tmp` sibling; large video export freezing the app; API key shown in the notification of a settings syntax error; cutting text together with an attachment losing the text on paste; a failed attachment copy deleting the selection; copying a whole line losing its final line break. Details and the Rust fixes are in the report and in the commit `95bf858`.
+
+Left to the owner: HTTPS-only for custom AI providers (#20), a stalled file operation during an agent command (#22), cleaning old read-only video copies (#26).
