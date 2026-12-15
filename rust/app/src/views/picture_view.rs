@@ -67,8 +67,10 @@ impl<A: Application> PictureView<A> {
             host.deliver(id, (width, result), |p: &mut Picture, (width, pixels)| {
                 p.decoding = false;
                 if let Some(image) = pixels.and_then(|bits| Image::new(&bits).ok()) {
+                    let changed = p.image.as_ref().is_some_and(|old| u64::from(old.w) * u64::from(image.h) != u64::from(image.w) * u64::from(old.h));
                     p.image = Some(image);
                     p.decoded = width;
+                    return changed;
                 } else if width > p.decoded {
                     // Leave the last good bitmap up if the file is no longer readable.
                     p.decoded = width;
@@ -76,6 +78,27 @@ impl<A: Application> PictureView<A> {
                 false
             });
         });
+    }
+
+    fn measure(&self, width: f32, scale: f32, selected: bool) -> Size {
+        let mut p = self.picture.state.borrow_mut();
+        if let Some(info) = p.info {
+            if p.image.is_none() {
+                let shown = ((width - 2.0) * scale).ceil() as u32;
+                let first = decode_width(info.w, shown).min(FIRST_DECODE);
+                p.image = gfx::decode_file(&self.file.full, first).ok().and_then(|pixels| Image::new(&pixels).ok());
+                p.decoded = first;
+                if p.image.is_none() {
+                    p.info = None;
+                }
+            }
+            if let Some(image) = &p.image {
+                return measured_picture(width, scale, info.w, (image.w, image.h), selected);
+            }
+        }
+        let text = Text::single(t(p.problem), &self.text.get());
+        let frame = 2.0 * edge_width(scale, selected);
+        Size::new(gfx::snap((text.size.w + 12.0 + frame).min(width), scale), gfx::snap(text.size.h + 6.0 + frame, scale))
     }
 }
 
@@ -89,9 +112,26 @@ fn decode_width(natural: u32, shown: u32) -> u32 {
     natural.min(shown.max(1).div_ceil(STEP).saturating_mul(STEP))
 }
 
-fn picture_size(width: f32, scale: f32, info: PictureInfo) -> Size {
-    let w = (width - 2.0).max(0.0).min(info.w as f32 / scale);
-    Size::new(w + 2.0, w * (info.h as f32 / info.w as f32) + 2.0)
+fn edge_width(scale: f32, selected: bool) -> f32 {
+    let dips = if selected { 2.0 } else { 1.0 };
+    (dips * scale).round_ties_even().max(1.0) / scale
+}
+
+fn measured_picture(width: f32, scale: f32, natural: u32, decoded: (u32, u32), selected: bool) -> Size {
+    let frame = 2.0 * edge_width(scale, selected);
+    let width = gfx::snap(width.min(natural as f32 / scale + 2.0), scale);
+    let height = |frame: f32| frame + (width - frame).max(0.0) * decoded.1 as f32 / decoded.0 as f32;
+    // Growing the WPF border can shrink the image inside, but doesn't shorten the row.
+    Size::new(width, gfx::snap(height(frame).max(height(2.0 * edge_width(scale, false))), scale))
+}
+
+fn fit_picture(inner: Rect, (w, h): (u32, u32), scale: f32) -> Rect {
+    let (width, height) = ((inner.w * scale).round(), (inner.h * scale).round());
+    let factor = (width / w as f32).min(height / h as f32);
+    let (w, h) = ((w as f32 * factor).round_ties_even(), (h as f32 * factor).round_ties_even());
+    let x = (inner.x * scale).round() + ((width - w) / 2.0).round_ties_even();
+    let y = (inner.y * scale).round() + ((height - h) / 2.0).round_ties_even();
+    Rect::new(x / scale, y / scale, w / scale, h / scale)
 }
 
 impl<A: Application> Attachment for PictureView<A> {
@@ -101,39 +141,28 @@ impl<A: Application> Attachment for PictureView<A> {
     fn tip(&self) -> Option<String> { Some(t("Click to select, double-click to open").into()) }
 
     fn size_with_text(&self, width: f32, scale: f32, text: TextStyle) -> Size {
-        self.text.set(TextStyle { line_height: 0.0, ..text });
-        self.size(width, scale)
+        self.size_selected(width, scale, text, false)
     }
 
-    fn size(&self, width: f32, scale: f32) -> Size {
-        let mut p = self.picture.state.borrow_mut();
-        if let Some(info) = p.info {
-            let size = picture_size(width, scale, info);
-            if p.image.is_none() {
-                let first = decode_width(info.w, ((size.w - 2.0) * scale).ceil() as u32).min(FIRST_DECODE);
-                p.image = gfx::decode_file(&self.file.full, first).ok().and_then(|pixels| Image::new(&pixels).ok());
-                p.decoded = first;
-                if p.image.is_none() {
-                    p.info = None;
-                }
-            }
-            if p.info.is_some() {
-                return size;
-            }
-        }
-        let text = Text::single(t(p.problem), &self.text.get());
-        Size::new((text.size.w + 14.0).min(width), text.size.h + 8.0)
+    fn size_selected(&self, width: f32, scale: f32, text: TextStyle, selected: bool) -> Size {
+        self.text.set(TextStyle { line_height: 0.0, ..text });
+        self.measure(width, scale, selected)
     }
+
+    fn size(&self, width: f32, scale: f32) -> Size { self.measure(width, scale, false) }
 
     fn paint(&self, c: &Canvas, r: Rect, selected: bool, ink: Color) {
-        let edge = if selected { 2.0 } else { 1.0 };
+        let edge = edge_width(c.scale(), selected);
         let inner = r.inset(edge);
-        c.stroke_round(r.inset(edge / 2.0), RADIUS - edge / 2.0, if selected { SELECTED } else { BORDER }, edge);
+        c.border(r, RADIUS, edge, if selected { SELECTED } else { BORDER }, Color::CLEAR);
         let p = self.picture.state.borrow();
         if let Some(image) = &p.image {
-            c.clip_round(inner, RADIUS - 1.0, |c| c.image(image, inner));
+            let area = fit_picture(inner, (image.w, image.h), c.scale());
+            if area.w > 0.0 && area.h > 0.0 {
+                c.clip_round(area, RADIUS - 1.0, |c| c.image(image, area));
+            }
             drop(p);
-            self.sharpen((inner.w * c.scale()).ceil() as u32);
+            self.sharpen((area.w * c.scale()).ceil() as u32);
         } else {
             let text = Text::single(t(p.problem), &self.text.get());
             c.clip(inner, |c| c.text(&text, Point::new(inner.x + 6.0, inner.y + 3.0), ink.fade(0.5)));
@@ -163,10 +192,18 @@ mod tests {
 
     #[test]
     fn picture_fits_the_dpi_and_decodes_in_steps() {
-        let info = PictureInfo { w: 250, h: 100, orientation: 1 };
-        assert_eq!(picture_size(500.0, 2.0, info), Size::new(127.0, 52.0));
-        assert_eq!(picture_size(102.0, 1.0, info), Size::new(102.0, 42.0));
+        assert_eq!(measured_picture(500.0, 2.0, 250, (250, 100), false), Size::new(127.0, 52.0));
+        assert_eq!(measured_picture(102.0, 1.0, 250, (250, 100), false), Size::new(102.0, 42.0));
         assert_eq!(decode_width(1200, 481), 512);
         assert_eq!(decode_width(500, 481), 500);
+    }
+
+    #[test]
+    fn rounded_picture_borders_change_the_measured_height_when_selected() {
+        assert_eq!(measured_picture(342.4, 1.25, 1220, (512, 117), false), Size::new(342.4, 79.2));
+        assert_eq!(measured_picture(342.4, 1.25, 1220, (512, 117), true), Size::new(342.4, 80.8));
+        assert_eq!(measured_picture(342.4, 1.25, 280, (280, 1220), true), Size::new(225.6, 977.6));
+        let area = fit_picture(Rect::new(2.0, 2.0, 278.0, 1218.0), (280, 1220), 1.0);
+        assert_eq!(area, Rect::new(2.0, 6.0, 278.0, 1211.0));
     }
 }

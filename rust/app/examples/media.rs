@@ -88,6 +88,9 @@ fn populate(images: &ImageStore) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn SetErrorMode(mode: u32) -> u32; }
+    unsafe { SetErrorMode(0x8003); }
     let mut args = std::env::args_os().skip(1);
     let (mut data, mut shot) = (None, None);
     while let Some(arg) = args.next() {

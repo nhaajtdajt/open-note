@@ -50,7 +50,8 @@ pub fn make(images: &ImageStore, relative_path: &str, win: WinId) -> Option<Embe
 pub fn make_for<A: Application>(
     images: &ImageStore, relative_path: &str, win: WinId, resized: fn(&mut A, WinId), muted: bool,
 ) -> Option<Embed> {
-    let file = File { full: images.full_path(relative_path)?, relative: relative_path.into() };
+    let full = images.full_path(relative_path)?;
+    let file = File { full: std::path::absolute(&full).unwrap_or(full), relative: relative_path.into() };
     let host = Host { win, resized, muted };
     Some(if image_store::is_video(relative_path) {
         Rc::new(RefCell::new(video_view::VideoView::new(file, host)))
@@ -441,6 +442,10 @@ mod tests {
         use opennote_ui::{run, PixelRect, Place, WindowSpec};
         use std::time::Instant;
 
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn SetErrorMode(mode: u32) -> u32; }
+        unsafe { SetErrorMode(0x8003); }
+
         struct TestWindow(Weak<RefCell<Playing>>);
         impl Application for TestWindow {
             fn event(&mut self, _: WinId, _: &opennote_ui::Event) -> bool { false }
@@ -478,9 +483,17 @@ mod tests {
         assert!(video.state().opened);
         video.toggle(&mp4, 1.0);
         assert!(!video.state().playing);
+        let first = video.state().pixels.clone();
         video.seek(Duration::from_secs(4));
         until(|| video.state().seek_until == 0.0);
         assert!(video.state().position.abs_diff(Duration::from_secs(4)) < Duration::from_millis(100));
+        assert!(video.state().pixels != first, "a seek while paused presents a different frame");
+
+        video.toggle(&mp4, 1.0);
+        video.seek(Duration::from_millis(7700));
+        until(|| video.state().player.is_none());
+        assert_eq!(video.state().position, Duration::ZERO);
+        assert!(video.state().image.is_none(), "the last frame is released on end");
 
         video.toggle(&mp4, 1.0);
         voice.toggle(&wav, 2.0);
@@ -492,6 +505,13 @@ mod tests {
         voice.stop();
         std::fs::remove_file(&mp4).expect("video released at once");
         std::fs::remove_file(&wav).expect("voice released at once");
+        let broken = data.join("broken.mp4");
+        std::fs::write(&broken, b"not a video").unwrap();
+        win.show();
+        video.toggle(&broken, 1.0);
+        until(|| video.state().failed);
+        assert!(!video.state().playing && video.state().player.is_none());
+        std::fs::remove_file(broken).expect("a failed video is released at once");
         std::fs::remove_dir(data).unwrap();
         win.destroy();
         run::pump();

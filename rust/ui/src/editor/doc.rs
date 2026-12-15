@@ -68,6 +68,10 @@ pub trait Attachment {
     fn size_with_text(&self, width: f32, scale: f32, _text: TextStyle) -> Size {
         self.size(width, scale)
     }
+    /// Pictures measure again when selection changes the thickness of their frame.
+    fn size_selected(&self, width: f32, scale: f32, text: TextStyle, _selected: bool) -> Size {
+        self.size_with_text(width, scale, text)
+    }
     /// `ink`: the color of the note's text.
     fn paint(&self, c: &Canvas, r: Rect, selected: bool, ink: Color);
     /// A click; true when it was on a control (play, the timeline…), which then gets [`Attachment::drag`] until the button is up.

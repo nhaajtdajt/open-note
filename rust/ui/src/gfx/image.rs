@@ -112,7 +112,7 @@ fn decode_frame(frame: &IWICBitmapFrameDecode, width: u32) -> Result<Pixels> {
     let full = info(frame)?;
     let source: IWICBitmapSource = frame.cast()?;
     let source = if width > 0 && width < full.w {
-        let height = ((full.h as u64 * width as u64 + full.w as u64 / 2) / full.w as u64).max(1) as u32;
+        let height = (full.h as u64 * width as u64 / full.w as u64).max(1) as u32;
         let (w, h) = if full.sideways() { (height, width) } else { (width, height) };
         scaler(&source, w, h)? // scales while decoding: faster and better than shrinking afterwards
     } else {

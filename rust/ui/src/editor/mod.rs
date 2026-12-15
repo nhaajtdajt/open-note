@@ -69,8 +69,8 @@ pub struct Editor {
     rect: Rect,
     doc: Document,
     layout: Layout,
-    /// What the last layout was made for: the text's version, the look's, the place.
-    laid: (u64, u32, Rect),
+    /// The versions, viewport and picture selection used for the last layout.
+    laid: (u64, u32, Rect, Option<(Pos, Pos)>),
     /// Where the text shows: the rectangle without padding and scroll bars.
     view: Rect,
     shown: std::ops::Range<usize>,
@@ -110,7 +110,7 @@ impl Editor {
             rect: Rect::default(),
             doc: Document::default(),
             layout: Layout::new(look),
-            laid: (u64::MAX, 0, Rect::default()),
+            laid: (u64::MAX, 0, Rect::default(), None),
             view: Rect::default(),
             shown: 0..0,
             scroll: Point::default(),
@@ -242,7 +242,10 @@ impl Editor {
             self.layout.scale = scale;
             self.layout.epoch += 1;
         }
-        let now = (self.doc.version, self.layout.epoch, self.rect);
+        let sel = self.doc.sel;
+        let selection = (!sel.is_empty() && self.doc.embeds_in(sel.start(), sel.end()).any(|e| e.borrow().is_picture()))
+            .then(|| (sel.start(), sel.end()));
+        let now = (self.doc.version, self.layout.epoch, self.rect, selection);
         if std::mem::replace(&mut self.laid, now) == now {
             return;
         }
