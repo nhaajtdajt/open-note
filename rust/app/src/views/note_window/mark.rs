@@ -252,6 +252,7 @@ pub struct Picker {
     pub win: WinId,
     choices: Vec<Choice>,
     appearing: Anim,
+    paper: Rect,
 }
 
 struct Choice {
@@ -262,29 +263,35 @@ struct Choice {
     picked: bool,
 }
 
-const CELL: f32 = 38.0;
-
 /// `below`: the star button or a tab's mark, in the note's window.
 pub fn open_picker(m: &mut NoteManager, id: Guid, below: Rect) {
     let Some((w, note)) = m.both(id) else { return };
     let current = note.is_important.then(|| if note_marks::is_flower(&note.mark) { note.mark.as_str() } else { note_marks::STAR });
     let marks = [(note_marks::STAR, "Star")].into_iter().chain(note_marks::FLOWERS).map(|(mark, name)| (Some(mark), name));
+    let px = |v| snap(v, w.win.scale());
+    let (border, row, face) = (px(1.0), px(5.0), px(36.0));
+    let cell = face + 2.0 * border;
+    let [left, top, right, bottom] = [6.0, 4.0, 10.0, 12.0].map(px);
+    let inset = row + 2.0 * border;
     let choices: Vec<Choice> = marks
         .chain(note.is_important.then_some((None, "Remove the mark")))
         .enumerate()
         .map(|(i, (mark, tip))| Choice {
-            press: Press::at(Rect::new(12.0 + CELL * i as f32, 10.0, CELL, CELL).inset(1.0)), // margin 6,4, border 1, margin 5
+            press: Press::at(Rect::new(left + inset + cell * i as f32, top + inset, face, face)),
             mark,
             tip: t(tip),
             picked: mark.is_some() && mark == current,
         })
         .collect();
-    let size = Size::new(CELL * choices.len() as f32 + 28.0, CELL + 28.0); // and the room for the shadow: 10,12
+    let rim = 2.0 * (row + border);
+    let paper = Rect::new(left, top, cell * choices.len() as f32 + rim, cell + rim);
+    let size = Size::new(paper.right() + right, paper.bottom() + bottom);
     if let Some(old) = w.picker.take() {
         old.win.destroy();
     }
-    let win = open_popup(w.win, below, size, 2.0, false);
-    w.picker = Some(Picker { win, choices, appearing: Anim::new(0.0, 1.0, 150.0, Ease::Linear) });
+    let target = below.offset(-left, 0.0).pad(0.0, bottom, 0.0, top);
+    let win = open_popup(w.win, target, size, 2.0, false);
+    w.picker = Some(Picker { win, choices, appearing: Anim::new(0.0, 1.0, 150.0, Ease::Linear), paper });
     win.show();
 }
 
@@ -337,7 +344,7 @@ pub fn picker_event(m: &mut NoteManager, id: Guid, e: &Event) -> bool {
 impl Picker {
     pub fn paint(&self, c: &Canvas) {
         c.opacity(self.appearing.get(), |c| {
-            let r = Rect::at(Point::default(), c.size()).pad(6.0, 4.0, 10.0, 12.0);
+            let r = self.paper;
             c.shadow(r.offset(0.0, 2.0), 22.0, 10.0, Color::BLACK.fade(0.22 * 0xF7 as f32 / 255.0));
             c.border(r, 22.0, 1.0, Color(0x22000000), Color(0xF7FFFDF8));
             for choice in &self.choices {
@@ -346,13 +353,15 @@ impl Picker {
                 c.fill_round(face, 18.0, back);
                 match choice.mark {
                     Some(note_marks::STAR) => {
-                        let path = star(22.0, 1.2, c);
-                        c.translate(face.x + 7.0, face.y + 7.0, |c| {
+                        let size = c.snap(22.0);
+                        let inset = c.snap((face.w - size) / 2.0);
+                        let path = star(size, 1.2, c);
+                        c.translate(face.x + inset, face.y + inset, |c| {
                             c.fill_path(&path, NAVY);
                             c.stroke_path(&path, NAVY, rounded(1.2));
                         });
                     }
-                    Some(flower) => paint_flower(flower, face.inset(4.0), c),
+                    Some(flower) => paint_flower(flower, face.inset(c.snap(4.0)), c),
                     None => c.centered("✕", &TextStyle::new(SYSTEM, 15.0), face.center(), Color::hex(0x5A5048)),
                 }
             }

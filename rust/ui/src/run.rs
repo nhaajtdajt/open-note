@@ -1068,7 +1068,7 @@ impl Ui {
         let hwnd = win.hwnd.get();
         match msg {
             // ---------- Answered at once, without the app ----------
-            WM_NCCALCSIZE if !win.framed && wp.0 != 0 => done, // all of it is ours
+            WM_NCCALCSIZE if !win.framed => done, // the client and the layered bitmap share an origin
             WM_NCPAINT if !win.framed => done,
             WM_NCACTIVATE if !win.framed => Some(LRESULT(1)),
             WM_ERASEBKGND => Some(LRESULT(1)),

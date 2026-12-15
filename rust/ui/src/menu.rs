@@ -260,21 +260,22 @@ impl Level {
         let (area, scale) = screen_at(PixelPoint { x: target.x, y: target.y });
         factories().scale.set(scale);
         let width = |t: &str, w: u16| if t.is_empty() { 0.0 } else { Text::single(t, &STYLE.weight(w)).size.w };
+        let round = |v| snap(v, scale);
         let line = STYLE.height();
         let content = |i: &Item| match &i.kind {
-            Kind::Separator => Size::new(0.0, 5.0),
-            Kind::Command | Kind::Submenu(_) => Size::new(width(&i.label, i.weight), ROW),
+            Kind::Separator => Size::new(0.0, round(5.0)),
+            Kind::Command | Kind::Submenu(_) => Size::new(width(&i.label, i.weight), round(ROW)),
             Kind::Buttons(size, w, all) => {
                 let in_row = (w / size.w).max(1.0) as usize;
-                Size::new(*w, all.len().div_ceil(in_row) as f32 * size.h + 8.0)
+                Size::new(*w, all.len().div_ceil(in_row) as f32 * round(size.h) + 2.0 * round(4.0))
             }
-            Kind::Slider(s) => Size::new(width(&(s.label)(s.value.get()), REGULAR).max(170.0), line + 26.0),
+            Kind::Slider(s) => Size::new(width(&(s.label)(s.value.get()), REGULAR).max(170.0), round(line + 26.0)),
         };
         let sizes: Vec<Size> = menu.items.iter().map(content).collect();
         let label = sizes.iter().map(|s| s.w).fold(0.0, f32::max);
         let keys_width = menu.items.iter().map(|i| width(&i.keys, REGULAR)).fold(0.0, f32::max);
-        // Icon 22, gap 13, label, gap 30, shortcut, arrow 20. The first level has 1 more at each side.
-        let (left, top) = (if first { 4.0 } else { 3.0 }, 3.0);
+        // Icon 22, gap 13, label, gap 30, shortcut, arrow 20.
+        let (left, top) = (round(3.0), round(2.0) + round(1.0));
         let wide = label + keys_width + 85.0;
         let mut y = top;
         let rows: Vec<Rect> = sizes

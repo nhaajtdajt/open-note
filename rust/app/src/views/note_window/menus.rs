@@ -49,7 +49,7 @@ pub fn open_text_menu(app: &mut App, id: Guid, at: Option<Point>) {
     let last = w.last_text_color;
     let ask = Item::new(t(if some { "Check with AI" } else { "Check this line with AI" }), move |a: &mut App| ai::start(a, id));
     let read = Item::new(t(if reading { "Stop reading" } else { "Read aloud" }), move |a: &mut App| speech::read_aloud(a, id));
-    let can_paste = free && Data::clipboard().is_some_and(|d| d.has_text() || !d.files().is_empty() || d.png().is_some() || d.bitmap().is_some());
+    let can_paste = free && Data::clipboard().is_some_and(|d| d.has_paste_content());
     let (at, win) = match at {
         Some(_) => (At::Mouse, w.win),
         None => {

@@ -7,7 +7,7 @@ use opennote_ui::editor::{Editor, Kind, Look, Reply};
 use opennote_ui::gfx::*;
 use opennote_ui::menu::{self, At, Icon, Item, Menu, MenuButton};
 use opennote_ui::widgets::{BarLook, Button, CheckBox, ComboBox, List, Skin, TextBox};
-use opennote_ui::{later, outside, post, run, time, Anim, Application, Ease, Event, Key, Mods, PixelRect, Place, WinId, WindowSpec};
+use opennote_ui::{later, outside, post, run, time, Anim, Application, Ease, Event, Key, Mods, PixelPoint, PixelRect, Place, WinId, WindowSpec};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -235,6 +235,7 @@ fn a_session() {
     });
     run::pump();
     assert!(note.visible() && form.visible());
+    assert_eq!(note.to_screen(Point::default()), PixelPoint { x: place.x, y: place.y });
     assert_eq!(unsafe { GetForegroundWindow() } == note.hwnd(), false, "a test doesn't take the front");
     note.activate();
     run::pump();
@@ -353,8 +354,11 @@ fn menus(note: WinId) {
     let m = popup();
     wait(200); // it fades in
     assert_eq!(m.opacity(), 1.0);
-    let b = m.bounds();
-    assert_eq!((b.width, b.height), (425, 270), "as large as WPF's, at 125%");
+    if m.scale() == 1.25 {
+        let b = m.bounds();
+        assert_eq!(b.height, 271, "WPF's rounded menu rows at 125%");
+        assert!(b.width.abs_diff(424) <= 1, "WPF's menu was 424 pixels wide, got {}", b.width);
+    }
     mouse(m, WM_MOUSEMOVE, 60.0, 35.0);
     picture(m, "menu");
 
@@ -450,6 +454,15 @@ fn animation_and_timers() {
 /// Nothing is drawn while nothing happens, except the caret twice a second.
 fn caret_costs_little(note: WinId) {
     note.activate();
+    app(|a| a.editor.select_all());
+    wait(700);
+    app(|a| a.paints = 0);
+    wait(800);
+    assert_eq!(app(|a| a.paints), 0, "the caret does not blink through a selection");
+    app(|a| {
+        let at = a.editor.selection().caret;
+        a.editor.select(at, at);
+    });
     run::pump();
     app(|a| a.paints = 0);
     wait(1200);

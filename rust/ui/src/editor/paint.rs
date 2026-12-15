@@ -37,7 +37,7 @@ impl Editor {
             for (r, color) in self.layout.strikes(&mut self.doc, i) {
                 let r = self.on_window(r);
                 let up = gfx::font(look.text.fonts).strike.0 * look.text.size + r.h / 2.0;
-                c.fill_rect(Rect::new(r.x, c.snap(c.snap(r.y) - up), r.w, c.line_width(r.h)), color);
+                c.fill_rect(Rect::new(r.x, c.snap(c.snap(r.y) - up), r.w, r.h.max(1.0 / c.scale())), color);
             }
         }
         if self.spelling {
@@ -61,7 +61,7 @@ impl Editor {
         if let Some(p) = self.drop_at {
             let r = self.layout.caret(&mut self.doc, p, false);
             self.paint_caret(c, r, false);
-        } else if active && !self.read_only {
+        } else if active && sel.is_empty() && !self.read_only {
             self.blink(c);
         }
     }
@@ -83,15 +83,16 @@ impl Editor {
         let r = self.caret();
         self.win.set_ime_rect(self.on_window(r));
         let half = unsafe { GetCaretBlinkTime() };
+        if half == 0 || half == u32::MAX {
+            return self.paint_caret(c, r, self.typing_style().italic);
+        }
         let phase = (time::now() - self.caret_since) / half as f64;
-        if half == u32::MAX || phase as u64 % 2 == 0 {
-            self.paint_caret(c, r, self.typing_style().italic && self.doc.sel.is_empty());
+        if phase as u64 % 2 == 0 {
+            self.paint_caret(c, r, self.typing_style().italic);
         }
-        if half != u32::MAX {
-            let (win, part) = (self.win, self.on_window(r).inset(-6.0));
-            let wait = (1.0 - phase.fract()) * half as f64 + 1.0;
-            time::timer_raw((win, "ui caret"), wait, Box::new(move |_| win.invalidate_part(part)));
-        }
+        let (win, part) = (self.win, self.on_window(r).inset(-6.0));
+        let wait = (1.0 - phase.fract()) * half as f64 + 1.0;
+        time::timer_raw((win, "ui caret"), wait, Box::new(move |_| win.invalidate_part(part)));
     }
 
     fn paint_spelling(&mut self, c: &Canvas, line: usize) {

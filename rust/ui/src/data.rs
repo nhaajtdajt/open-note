@@ -87,6 +87,15 @@ impl Data {
         self.has(CF_UNICODETEXT.0, TYMED_HGLOBAL)
     }
 
+    /// Whether the note can paste something, without fetching large clipboard data.
+    pub fn has_paste_content(&self) -> bool {
+        self.has_text()
+            || self.has(rtf_format(), TYMED_HGLOBAL)
+            || self.has(CF_HDROP.0, TYMED_HGLOBAL)
+            || self.has(png_format(), TYMED_HGLOBAL)
+            || self.has(CF_BITMAP.0, TYMED_GDI)
+    }
+
     fn has(&self, format: u16, medium: TYMED) -> bool {
         unsafe { self.object.QueryGetData(&wanted(format, medium)) == S_OK }
     }
@@ -428,6 +437,8 @@ mod tests {
         };
         let data = out.offered();
         assert!(data.has_text());
+        assert!(!DataOut::default().offered().has_paste_content());
+        assert!(DataOut { rtf: out.rtf.clone(), ..DataOut::default() }.offered().has_paste_content());
         assert_eq!(data.text(), out.text);
         assert_eq!(data.rtf().unwrap()[..9], *b"{\\rtf1 x}");
         assert_eq!(data.files(), out.files);

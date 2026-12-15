@@ -108,6 +108,20 @@ fn editor_look(note: &Note) -> Look {
     Look { ink: p.ink(), dark: p.dark, selection, ..Look::note(fonts, size) }
 }
 
+/// Center two rounded lengths in the same double-precision DIPs WPF uses for layout.
+fn centered_offset(outer: f32, inner: f32, scale: f32) -> f32 {
+    let scale = f64::from(scale);
+    let round = |v: f32| (f64::from(v) * scale).round_ties_even() / scale;
+    (((round(outer) - round(inner)) * scale / 2.0).round_ties_even() / scale) as f32
+}
+
+#[test]
+fn header_centers_on_wpf_pixels() {
+    for (scale, row, title, offset) in [(1.0, 33.0, 18.0, 8.0), (1.25, 41.0, 22.0, 9.0), (1.5, 49.0, 28.0, 10.0)] {
+        assert_eq!(centered_offset(row / scale, title / scale, scale), offset / scale);
+    }
+}
+
 /// Where things are, as last painted.
 #[derive(Clone, Copy, Default)]
 pub struct Boxes {
@@ -278,15 +292,16 @@ impl NoteWindow {
         let glass = Rect::at(Point::default(), c.size()).inset(c.snap(MARGIN));
         let header = Rect { h: c.snap(HEADER), ..glass };
         let row = header.pad(0.0, 0.0, 0.0, if grouped { 0.0 } else { c.line_width(1.0) });
-        let middle = |h: f32| row.y + c.snap((row.h - h) / 2.0);
+        let middle = |h: f32| row.y + centered_offset(row.h, h, c.scale());
 
         // Every margin and every width is rounded on its own, as WPF does.
         let mut left = glass.x + c.snap(5.0) + if grouped { 0.0 } else { c.snap(19.0) };
         self.boxes.lock = Rect::default();
         if note.is_locked {
             let s = Text::single(LOCK, &TextStyle::new(ICONS, 10.0)).size;
-            self.boxes.lock = Rect::new(left + c.snap(2.0), middle(c.snap(s.h)), c.snap(s.w), c.snap(s.h));
-            left = self.boxes.lock.right() + c.snap(2.0);
+            let width = (s.w * c.scale()).round() / c.scale();
+            self.boxes.lock = Rect::new(left + c.snap(2.0), middle(c.snap(s.h)), width, c.snap(s.h));
+            left += width + c.snap(4.0);
         }
         let (right, w, h) = (glass.right() - c.snap(4.0), c.snap(26.0), c.snap(22.0));
         let button = |nth: f32| Rect::new(right - w * nth, middle(h), w, h);
@@ -356,15 +371,16 @@ impl NoteWindow {
 
         // The text, and below it when the note was created (small and quiet) or the recording bar.
         let (fonts, size) = font_of(note);
-        let wide = (glass.w - 29.0).max(1.0);
+        let leading = c.snap(15.0);
+        let wide = (glass.w - c.snap(29.0)).max(1.0);
         let made = system::format_short((note.created_utc.ticks - 621_355_968_000_000_000) / 10_000);
         let made = Text::new(&made, &TextStyle::new(fonts, (size * 0.86).clamp(10.5, 14.0)), Fit::Trim(wide));
-        let below = if self.media.recording() { 56.0 } else { made.size.h + 7.0 };
+        let below = if self.media.recording() { 56.0 } else { c.snap(made.size.h) + c.snap(7.0) };
         let bottom = c.snap(glass.bottom() - below).max(header.bottom());
         self.boxes.text = Rect::new(glass.x, header.bottom(), glass.w, bottom - header.bottom());
         if note.text.is_empty() {
             let hint = Text::new("love basics again", &TextStyle::new(fonts, size), Fit::Trim(wide));
-            c.clip(self.boxes.text, |c| c.text(&hint, Point::new(glass.x + 15.0, header.bottom() + 10.0), ink.fade(0.45)));
+            c.clip(self.boxes.text, |c| c.text(&hint, Point::new(glass.x + leading, header.bottom() + c.snap(10.0)), ink.fade(0.45)));
         }
         self.editor.set_rect(self.boxes.text);
         self.editor.paint(c);
@@ -372,15 +388,18 @@ impl NoteWindow {
             self.boxes.record_bar = Rect::new(glass.x + 8.0, bottom + 2.0, glass.w - 16.0, 46.0);
             self.media.paint(self.boxes.record_bar, &p, c);
         } else {
-            c.text(&made, Point::new(glass.x + 15.0, bottom), ink.fade(0.5));
+            c.text(&made, Point::new(glass.x + leading, bottom), ink.fade(0.5));
         }
         self.tabs.paint_cover(glass, c);
 
         // 4. A dark hairline defines the glass on light backgrounds, an inner rim of light gives it thickness.
         let edge = if p.dark { color(BLACK, 0x66) } else { color(palette::mix(p.paper, BLACK, 0.55), 0x2E) };
-        c.border(glass, 14.0, 1.0, edge, Color::CLEAR);
+        let edge_width = c.line_width(1.0).min(1.0);
+        c.stroke_round(glass.inset(edge_width / 2.0), 14.0, edge, edge_width);
         let rim = [(0.0, light(0xD9 as f64)), (0.45, Color(0x33FFFFFF)), (1.0, Color(0x4DFFFFFF))];
-        c.border(glass.inset(1.0), 13.0, 1.0, Brush::Linear(Point::new(0.0, 0.0), Point::new(0.0, 1.0), &rim), Color::CLEAR);
+        let (leading, trailing) = (c.snap(1.0), c.snap(2.0) - c.snap(1.0));
+        let rim_box = glass.pad(leading, leading, trailing, trailing);
+        c.border(rim_box, 13.0, 1.0, Brush::Linear(Point::new(0.0, 0.0), Point::new(0.0, 1.0), &rim), Color::CLEAR);
 
         // 5. The star or a flower on the corner.
         if !self.grouped() {
@@ -394,7 +413,7 @@ impl NoteWindow {
         let opacity = if !untitled { 0.9 } else if engaged && !note.is_locked { 0.4 } else { 0.0 };
         let side = c.snap(4.0);
         let text = Text::new(if untitled { t("Untitled") } else { &note.heading }, &title_style(note), Fit::Trim((column.w - side * 2.0).max(0.0)));
-        let at = Point::new(column.x + side, column.y + c.snap((column.h - c.snap(text.size.h)) / 2.0));
+        let at = Point::new(column.x + side, column.y + centered_offset(column.h, text.size.h, c.scale()));
         c.text(&text, at, Paper::of(note).ink().fade(opacity));
         self.boxes.title = Rect::at(at, text.size);
     }
