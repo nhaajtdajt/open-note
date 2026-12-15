@@ -109,7 +109,7 @@ impl NotesList {
         let query = self.search.text();
         self.items = matching_notes(notes, self.archive, &query).into_iter().map(NoteItem::new).collect();
         self.list.selected.clear();
-        self.list.set_rows(self.items.iter().map(|item| self.row_height(item)).collect());
+        self.measure_rows();
         if let Some(i) = self.items.iter().position(|i| Some(i.note.id) == selected) { self.list.select(i); }
         self.empty = if !query.trim().is_empty() { t("No notes match your search.").into() }
             else if self.archive { t("Archived notes show up here.\nArchive a note with Ctrl+D.").into() }
@@ -119,8 +119,12 @@ impl NotesList {
         self.win.invalidate();
     }
 
-    fn row_height(&self, item: &NoteItem) -> f32 {
-        snap(24.0 + TEXT.height() + META.height() + if item.preview.is_empty() { 0.0 } else { TEXT.height() + 2.0 }, self.win.scale())
+    fn measure_rows(&mut self) {
+        let scale = self.win.scale();
+        let line = TEXT.height();
+        let base = 24.0 + line + META.height();
+        let (without_preview, with_preview) = (snap(base, scale), snap(base + line + 2.0, scale));
+        self.list.set_rows(self.items.iter().map(|item| if item.preview.is_empty() { without_preview } else { with_preview }).collect());
     }
 
     fn layout(&mut self) {
@@ -191,7 +195,7 @@ impl NotesList {
             Event::CloseRequested => { self.win.destroy(); return true; }
             Event::Deactivated => self.search.set_focus(false),
             Event::Activated => self.search.set_focus(self.focus == Focus::Search),
-            Event::Resized | Event::ScaleChanged => { self.list.set_rows(self.items.iter().map(|i| self.row_height(i)).collect()); self.win.invalidate(); }
+            Event::ScaleChanged => self.measure_rows(),
             Event::KeyDown { key, mods, .. } => {
                 if key == Key::of('F') && mods == Mods::CTRL { self.focus(Focus::Search); self.search.select_all(); return true; }
                 if key == Key::of('N') && mods == Mods::CTRL { app.notes.create_note(Default::default()); return true; }

@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE};
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetErrorMode(mode: u32) -> u32;
+}
+
 fn sample(folder: &Path, language: &str) {
     std::fs::create_dir_all(folder).expect("sample folder");
     if !folder.join("notes.json").exists() {
@@ -140,6 +145,7 @@ fn drive(folder: PathBuf) {
 }
 
 fn main() {
+    unsafe { SetErrorMode(0x8003); }
     let mut args = std::env::args().skip(1);
     let folder = args.next().map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("opennote-lists-gallery"));
     let language = args.next().unwrap_or_else(|| "en".into());
