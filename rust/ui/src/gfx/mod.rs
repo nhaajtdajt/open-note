@@ -47,6 +47,14 @@ pub(crate) fn factories() -> &'static Factories {
     FACTORIES.with(|f| *f.get_or_init(|| Box::leak(Box::new(Factories::new().expect("Direct2D and DirectWrite are part of Windows")))))
 }
 
+/// Measures display-formatted text for a window before its first paint, independent of the last window drawn.
+pub fn with_scale<R>(scale: f32, measure: impl FnOnce() -> R) -> R {
+    let f = factories();
+    let before = f.scale.replace(scale);
+    let _restore = AtEnd(|| f.scale.set(before));
+    measure()
+}
+
 impl Factories {
     fn new() -> windows::core::Result<Self> {
         unsafe {

@@ -257,6 +257,22 @@ static ROWS: &[[&str; 7]] = &[
     ["Couldn't add the picture: {0}", "Không thêm được ảnh: {0}", "无法添加图片：{0}", "No se pudo añadir la imagen: {0}", "画像を追加できませんでした: {0}", "그림을 추가하지 못했습니다: {0}", "Impossible d'ajouter l'image : {0}"],
     ["[picture not found]", "[không tìm thấy ảnh]", "[找不到图片]", "[imagen no encontrada]", "[画像が見つかりません]", "[그림을 찾을 수 없음]", "[image introuvable]"],
     ["[picture can't be shown]", "[không hiển thị được ảnh]", "[无法显示图片]", "[no se puede mostrar la imagen]", "[画像を表示できません]", "[그림을 표시할 수 없음]", "[impossible d'afficher l'image]"],
+    // Views/AiPanelText.cs.
+    ["Asking the AI…", "Đang hỏi AI…", "正在询问 AI…", "Consultando a la IA…", "AIに問い合わせ中…", "AI에게 묻는 중…", "Interrogation de l'IA…"],
+    ["Your sentence means", "Câu của bạn nghĩa là", "你的句子意思是", "Tu frase significa", "あなたの文の意味", "당신의 문장 의미", "Votre phrase signifie"],
+    ["Translation note", "Ghi chú khi dịch", "翻译说明", "Nota de traducción", "翻訳メモ", "번역 메모", "Note de traduction"],
+    ["Closest to your wording", "Sát với câu của bạn", "最贴近你的原话", "Lo más cercano a tu texto", "元の文に最も近い", "원래 표현에 가장 가까움", "Au plus près de votre texte"],
+    ["More natural", "Tự nhiên hơn", "更自然", "Más natural", "より自然", "더 자연스러움", "Plus naturel"],
+    ["Translation, close to your wording", "Bản dịch sát câu của bạn", "贴近原句的翻译", "Traducción fiel a tu texto", "元の文に近い訳", "원문에 가까운 번역", "Traduction fidèle à votre texte"],
+    ["Translation, as a native would say it", "Bản dịch tự nhiên như người bản xứ", "地道的翻译", "Traducción natural, como un nativo", "ネイティブらしい訳", "원어민다운 번역", "Traduction naturelle, comme un natif"],
+    ["Meaning: ", "Nghĩa: ", "意思：", "Significado: ", "意味：", "의미: ", "Sens : "],
+    ["Use this", "Dùng câu này", "使用这个", "Usar esto", "これを使う", "이걸로 사용", "Utiliser"],
+    ["Try again", "Thử lại", "重试", "Reintentar", "再試行", "다시 시도", "Réessayer"],
+    ["Close (Esc)", "Đóng (Esc)", "关闭 (Esc)", "Cerrar (Esc)", "閉じる (Esc)", "닫기 (Esc)", "Fermer (Échap)"],
+    ["Correct and natural", "Đúng và tự nhiên", "正确且自然", "Correcta y natural", "正しく自然", "정확하고 자연스러움", "Correct et naturel"],
+    ["Not natural yet", "Chưa tự nhiên", "不够自然", "Poco natural", "不自然", "부자연스러움", "Pas naturel"],
+    ["Has mistakes", "Có lỗi", "有错误", "Tiene errores", "誤りあり", "오류 있음", "Contient des erreurs"],
+    ["Wrong meaning", "Sai nghĩa", "意思不对", "Significado erróneo", "意味が違う", "의미가 다름", "Mauvais sens"],
 ];
 
 /// Every English phrase that has a row.

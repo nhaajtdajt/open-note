@@ -20,7 +20,7 @@ impl Editor {
 
     fn paint_text(&mut self, c: &Canvas, shown: Range<usize>) {
         let look = self.layout.look;
-        let active = self.focused && self.win.active();
+        let active = self.focused && self.win.has_focus();
         let sel = self.doc.sel;
         for i in shown.clone() {
             if let Some(r) = self.layout.embed_box(&self.doc, i) {
