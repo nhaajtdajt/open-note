@@ -14,6 +14,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS;
 
 const STUDIO: &str = "https://aistudio.google.com/apikey";
 const TEXT: TextStyle = TextStyle::new(UI_TEXT, 13.0).display();
@@ -103,6 +104,7 @@ impl KeysWindow {
     fn new(settings: &AppSettings) -> Self {
         let win = WindowSpec { title: t("Open Note – Check with AI"), framed: true, tool: false,
             place: Place::Center(Size::new(560.0, 600.0)), back: Color::hex(0xF3F3F3), ..Default::default() }.create();
+        super::language_pick_window::set_wpf_client_width(win, 560.0);
         let all = Language::all();
         let index = |language| all.iter().position(|l| l == language).unwrap_or(0);
         let selected = (index(settings.native()), index(settings.learning()));
@@ -120,9 +122,15 @@ impl KeysWindow {
 
     fn label(&mut self, text: &str, style: TextStyle, x: f32, y: f32, width: f32, color: Color) -> f32 {
         let text = Text::new(text, &style, Fit::Wrap(width.max(1.0)));
-        let height = snap(text.size.h, self.win.scale());
-        self.labels.push((text, Point::new(snap(x, self.win.scale()), snap(y, self.win.scale())), color));
-        height
+        let s = self.win.scale();
+        let natural = font(style.fonts).natural(style.size);
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        let _ = unsafe { text.layout.GetMetrics(&mut metrics) };
+        // WPF uses the base font's line height even when DirectWrite chooses a shorter fallback font.
+        let advance = if style.line_height > 0.0 { style.line_height } else { (natural * s).ceil() / s };
+        let leading = (style.line_height - natural).max(0.0);
+        self.labels.push((text, Point::new(snap(x, s), snap(y - leading * 0.75, s)), color));
+        snap(advance * metrics.lineCount as f32, s)
     }
 
     fn layout(&mut self) {
@@ -130,19 +138,19 @@ impl KeysWindow {
         let s = self.win.scale();
         let q = |v| snap(v, s);
         let width = self.win.size().w - q(18.0) * 2.0;
-        let (left, inner, iw) = (q(18.0), q(18.0) + q(15.0), width - q(15.0) * 2.0);
+        let (left, inner, iw) = (q(18.0), q(18.0) + q(14.0), width - q(14.0) - q(15.0));
         let gray = Color::hex(0x555555);
         let mut y = q(16.0);
         y += self.label(t("Check with AI: languages and keys"), TextStyle::new(UI_TEXT, 18.0).weight(SEMIBOLD).display(), left, y, width, Color::hex(0x1F1F1F));
         y += q(4.0);
-        y += self.label(t(INTRO), TEXT, left, y, width, gray) + q(14.0);
+        y += self.label(t(INTRO), TEXT, left, y, width, gray) + (14.0 * s - 0.5).ceil() / s;
         let top = y; y += q(13.0);
         y += self.label(t("Languages"), TEXT.weight(SEMIBOLD), inner, y, iw, Color::BLACK) + q(8.0);
         let cw = (iw - q(16.0)) / 2.0;
         let height = self.label(t("Your language"), TEXT, inner, y, cw, gray);
         let other = self.label(t("Language you're learning"), TEXT, inner + cw + q(16.0), y, cw, gray);
         y += height.max(other) + q(4.0);
-        let combo_height = q(TEXT.height() + 6.0);
+        let combo_height = q(TEXT.height()) + q(3.0) * 2.0;
         self.native.press.rect = Rect::new(inner, y, cw, combo_height);
         self.learning.press.rect = Rect::new(inner + cw + q(16.0), y, cw, combo_height);
         y += combo_height + q(8.0);
@@ -159,8 +167,9 @@ impl KeysWindow {
         }
         y += q(10.0);
         let size = self.studio.size();
-        self.studio.set_rect(Rect::new(inner, y, q(size.w), q(size.h)));
-        y += q(size.h) + q(13.0);
+        let button_height = q(TEXT.height()) + (q(7.0) + q(1.0)) * 2.0;
+        self.studio.set_rect(Rect::new(inner, y, q(size.w), button_height));
+        y += button_height + q(13.0);
         self.cards.push((Rect::new(left, top, width, y - top), false));
         y += q(10.0);
         let top = y; y += q(13.0);
@@ -194,7 +203,7 @@ impl KeysWindow {
         y += q(12.0);
         y += self.label(t(PRIVACY), SMALL, left, y, width, Color::hex(0x777777)) + q(14.0);
         let (close, save) = (self.close.size(), self.save.size());
-        let height = q(close.h.max(save.h));
+        let height = button_height;
         self.save.set_rect(Rect::new(left + width - q(save.w), y, q(save.w), height));
         self.close.set_rect(Rect::new(self.save.press.rect.x - q(8.0) - q(close.w), y, q(close.w), height));
         y += height + q(16.0);
@@ -339,13 +348,14 @@ mod tests {
 
     #[test]
     fn translated_layout_and_cancellation() {
-        std::env::set_var("OPENNOTE_TEST_INPUT", "1");
+        let _pictures = super::super::help_window::picture_test();
         for language in Language::all() {
             opennote_core::ui::use_language(language);
             let settings = AppSettings { native_language: "vi".into(), learning_language: "en".into(), ..Default::default() };
             let mut view = KeysWindow::new(&settings);
             assert!(view.save.press.rect.bottom() <= view.win.size().h);
             assert!(view.keys.rect().bottom() < view.close.press.rect.y);
+            view.focus(3);
             let pixels = draw_pixels(view.win.size(), view.win.scale(), |c| view.paint(c));
             super::super::help_window::save_picture(&pixels, &format!("rust-keys-{}", language.code));
             let client = AiClient::default();

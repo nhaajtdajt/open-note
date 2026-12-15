@@ -19,6 +19,7 @@ const INK: Color = Color::hex(0x3A3128);
 const OLIVE: Color = Color::hex(0x4A5E32);
 const ADDRESS: &str = "nhatdat2905@gmail.com";
 const SONG: &str = "https://www.youtube.com/watch?v=Fdcw4Mby2RI&list=RDFdcw4Mby2RI&start_radio=1";
+const PROMPT_KEYS: [&str; 2] = ["copy ask", "copy learn"];
 const INTRO: &str = "AI agents that can run commands on this PC (Claude Code, Codex, Cursor…) can read your notes and add new ones. Start your request with one of these:";
 const ASK: &str = "My PC runs Open Note, a sticky notes app. Run the command opennote-ai to see how to use it, then:";
 const LEARN: &str = "My PC runs Open Note, a sticky notes app. Run the command opennote-ai, read all my notes, then save a short description of how I write notes with opennote-ai style --set.";
@@ -59,7 +60,8 @@ impl Art {
                     c.image(paper, r);
                     let (dw, dh) = (q(196.0), q(196.0 * 610.0 / 440.0));
                     paint_image(c, &daisies, Rect::new(r.right() - dw, r.bottom() - dh, dw, dh));
-                    let (bw, bh) = (q(166.0), q(166.0 * 522.0 / 440.0));
+                    let bw = q(166.0);
+                    let bh = q(bw * 522.0 / 440.0);
                     paint_image(c, &bouquet, Rect::new(r.x, r.bottom() - bh, bw, bh));
                 });
             }
@@ -121,6 +123,13 @@ fn fit_to_area(size: Size, area: Size) -> f32 {
 
 fn style_to_save(edited: bool, typed: &str, current: &str) -> Option<String> {
     (edited && typed.trim() != current.trim()).then(|| typed.trim().to_owned())
+}
+
+fn finish_listen(win: WinId, copied: &Cell<bool>, opened: bool) {
+    if !opened && win.exists() && DataOut::text(SONG).copy() {
+        copied.set(true);
+        win.invalidate();
+    }
 }
 
 fn sway(ms: f64) -> f32 {
@@ -186,7 +195,8 @@ impl HelpWindow {
             ai_button: Button::new("", pill()), language_button: Button::new("", pill()),
             copies: [Button::new(t("Copy"), pill()), Button::new(t("Copy"), pill())], copied: [Rc::default(), Rc::default()],
             listen: Button::new("", skin), song_copied: Rc::default(), prompts: [Rect::default(); 2], labels: vec![], since: 0.0,
-            appear: Anim::fixed(1.0), pop: Anim::fixed(1.0), letter_pop: Anim::fixed(1.0), letter_alpha: Anim::fixed(1.0),
+            appear: Anim::fixed(if time::animations_on() { 0.0 } else { 1.0 }), pop: Anim::fixed(1.0),
+            letter_pop: Anim::fixed(1.0), letter_alpha: Anim::fixed(1.0),
             hover: Anim::fixed(1.0), letter_hot: false };
         draw_pixels(Size::new(1.0, 1.0), win.scale(), |_| view.fill());
         view
@@ -295,6 +305,31 @@ impl HelpWindow {
         self.win.invalidate();
     }
 
+    fn start_entrance(&mut self) {
+        self.since = time::now();
+        self.appear = Anim::new(0.0, 1.0, 180.0, Ease::QuarticOut);
+        self.pop = Anim::new(0.96, 1.0, 180.0, Ease::QuarticOut);
+        if time::animations_on() { swing_tick(self.win); }
+    }
+
+    fn grow_letter(&mut self, hot: bool) {
+        if self.letter_hot != hot {
+            self.letter_hot = hot;
+            self.hover.go(if hot { 1.15 } else { 1.0 }, 120.0, Ease::QuadOut);
+            self.win.invalidate();
+        }
+    }
+
+    fn copy_prompt(&mut self, i: usize, prompt: &str) {
+        if DataOut::text(t(prompt)).copy() {
+            self.copied[i].set(true);
+            self.fill();
+            self.win.invalidate();
+            let (win, copied) = (self.win, self.copied[i].clone());
+            time::timer((win, PROMPT_KEYS[i]), 1500.0, move |_: &mut App| { copied.set(false); win.invalidate(); });
+        }
+    }
+
     fn close(&mut self, app: &mut App) {
         if self.closing { return; }
         self.closing = true;
@@ -318,12 +353,13 @@ impl HelpWindow {
     fn hanger_hit(&self, at: Point) -> (bool, bool) {
         let (swing, tilt) = self.tilt();
         let at = unrotate(at.offset(-self.q(44.0), -self.q(2.0)), swing, Point::new(140.0 * 0.376, 0.0));
+        if Rect::new(0.0, 0.0, self.q(140.0), self.q(140.0 * 432.0 / 340.0)).contains(at) { return (true, false); }
         let r = self.envelope_rect();
         let pivot = Point::new(r.x + r.w * 0.5, r.y + r.h * 0.3);
         let p = unrotate(at, tilt, pivot);
         let grow = self.hover.value() as f32;
         let letter = r.contains(Point::new(pivot.x + (p.x - pivot.x) / grow, pivot.y + (p.y - pivot.y) / grow));
-        (letter || Rect::new(0.0, 0.0, 140.0, 140.0 * 432.0 / 340.0).contains(at), letter)
+        (letter, letter)
     }
 
     fn menu_point(&self, at: Point) -> Point {
@@ -338,11 +374,7 @@ impl View for HelpWindow {
         match e {
             Event::CloseRequested | Event::Destroyed => { self.close(app); return true; }
             Event::Deactivated if !menu::is_open() => { self.close(app); return true; }
-            Event::Shown => {
-                self.since = time::now(); self.appear = Anim::new(0.0, 1.0, 180.0, Ease::QuarticOut);
-                self.pop = Anim::new(0.96, 1.0, 180.0, Ease::QuarticOut);
-                if time::animations_on() { swing_tick(self.win); }
-            }
+            Event::Shown => self.start_entrance(),
             Event::Hidden => time::cancel((self.win, "help sway")),
             Event::KeyDown { key: Key::ESC, .. } => {
                 if self.letter { self.show_letter(false); } else { self.close(app); } return true;
@@ -361,22 +393,18 @@ impl View for HelpWindow {
             let menu_event = map_event(&e, |p| self.menu_point(p));
             if self.listen.event(self.win, &menu_event) {
                 let (win, copied) = (self.win, self.song_copied.clone());
-                outside(|| opennote_platform::system::open(SONG).is_ok(), move |_: &mut App, opened| {
-                    if !opened && win.exists() && DataOut::text(SONG).copy() { copied.set(true); win.invalidate(); }
-                });
+                outside(|| opennote_platform::system::open(SONG).is_ok(), move |_: &mut App, opened| finish_listen(win, &copied, opened));
                 return true;
             }
             if e.at().is_some_and(|p| Rect::new(0.0, 0.0, 408.0, 515.0).contains(self.menu_point(p))) { return true; }
         }
         if let Event::MouseMove { at, .. } = e {
             let (hanger, letter) = self.hanger_hit(at);
-            if letter != self.letter_hot { self.letter_hot = letter; self.hover.go(if letter { 1.15 } else { 1.0 }, 120.0, Ease::QuadOut); self.win.invalidate(); }
+            self.grow_letter(letter);
             if hanger { self.win.set_cursor(Cursor::Hand); }
             if letter { self.win.tip(Rect::around(at, 10.0, 10.0), t("Open the letter")); }
         }
-        if matches!(e, Event::MouseLeave) && self.letter_hot {
-            self.letter_hot = false; self.hover.go(1.0, 120.0, Ease::QuadOut); self.win.invalidate();
-        }
+        if matches!(e, Event::MouseLeave) { self.grow_letter(false); }
         if self.ai_button.event(self.win, &e) {
             self.ai = !self.ai; self.style.editor.set_focus(false); self.allow.focused = false;
             self.fill(); self.win.invalidate(); return true;
@@ -396,11 +424,7 @@ impl View for HelpWindow {
         if self.ai {
             for (i, prompt) in [ASK, LEARN].iter().enumerate() {
                 if self.copies[i].event(self.win, &e) {
-                    if DataOut::text(t(prompt)).copy() {
-                        self.copied[i].set(true); self.fill(); self.win.invalidate();
-                        let (win, copied) = (self.win, self.copied[i].clone());
-                        time::timer((win, if i == 0 { "copy ask" } else { "copy learn" }), 1500.0, move |_: &mut App| { copied.set(false); win.invalidate(); });
-                    }
+                    self.copy_prompt(i, prompt);
                     return true;
                 }
                 if let Event::MouseMove { at, .. } = e {
@@ -469,6 +493,17 @@ impl View for HelpWindow {
 }
 
 #[cfg(test)]
+pub(super) fn picture_test() -> std::sync::MutexGuard<'static, ()> {
+    #[link(name = "kernel32")]
+    extern "system" { fn SetErrorMode(mode: u32) -> u32; }
+    static PICTURES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe { SetErrorMode(0x8003); }
+    std::env::set_var("OPENNOTE_TEST_INPUT", "1");
+    guard
+}
+
+#[cfg(test)]
 pub(crate) fn save_picture(pixels: &Pixels, name: &str) {
     if let Some(folder) = std::env::var_os("OPENNOTE_PICTURES") {
         let path = std::path::Path::new(&folder).join(format!("{name}.png"));
@@ -482,12 +517,13 @@ mod tests {
 
     #[test]
     fn all_languages_and_every_picture_are_rendered() {
-        std::env::set_var("OPENNOTE_TEST_INPUT", "1");
+        let _pictures = picture_test();
         for language in Language::all() {
             ui::use_language(language);
             let mut view = HelpWindow::new(&AppSettings::default());
             assert!(view.art.scenery.is_some() && view.art.bag.is_some() && view.art.envelope.is_some() && view.art.shadow.is_some() && view.art.letter.is_some());
             view.since = time::now();
+            view.appear.set(1.0);
             let pixels = draw_pixels(view.win.size(), view.win.scale(), |c| view.paint(c));
             save_picture(&pixels, &format!("rust-help-{}", language.code));
             view.ai = true;
@@ -519,5 +555,48 @@ mod tests {
         assert!((fit - 712.0 / 838.0).abs() < 0.0001);
         assert_eq!([sway(0.0), sway(2200.0), sway(4400.0)], [-2.5, 2.5, -2.5]);
         assert_eq!([nudge(2800.0), nudge(3000.0), nudge(3250.0), nudge(3650.0), nudge(4000.0)], [-12.0, -21.0, -3.0, -12.0, -12.0]);
+    }
+
+    #[test]
+    fn help_motion_copy_and_listen_fallback() {
+        use opennote_ui::data::Data;
+        let _pictures = picture_test();
+        let mut view = HelpWindow::new(&AppSettings::default());
+        if time::animations_on() { assert_eq!(view.appear.value(), 0.0); }
+        view.start_entrance();
+        assert_eq!(view.appear.target(), 1.0);
+        assert_eq!(view.pop.target(), 1.0);
+        let at = Point::new(26.0, 136.0);
+        assert_eq!(view.hanger_hit(at), (true, true));
+        assert_eq!(view.hanger_hit(Point::new(90.0, 130.0)), (true, false));
+        view.grow_letter(true);
+        assert_eq!(view.hover.target(), 1.15);
+        view.show_letter(true);
+        assert!(view.letter && view.discovered);
+        assert_eq!(view.tilt().1, -12.0);
+        view.grow_letter(false);
+        view.show_letter(false);
+        assert!(!view.letter);
+        assert_eq!(view.hover.target(), 1.0);
+        view.ai = true;
+        draw_pixels(Size::new(1.0, 1.0), view.win.scale(), |_| {
+            view.fill();
+            view.style.editor.set_text(&"one line\n".repeat(40));
+            let before = view.style.editor.caret_rect().y;
+            assert!(view.style.event(&Event::Wheel { at: view.style.rect().center(), notches: -1.0,
+                horizontal: false, mods: opennote_ui::Mods::NONE }).handled());
+            assert!(view.style.editor.caret_rect().y < before);
+        });
+        for (i, prompt) in [ASK, LEARN].into_iter().enumerate() {
+            draw_pixels(Size::new(1.0, 1.0), view.win.scale(), |_| view.copy_prompt(i, prompt));
+            assert_eq!(Data::clipboard().and_then(|data| data.text()).as_deref(), Some(t(prompt)));
+            assert_eq!(view.copies[i].text, t("Copied ✓"));
+        }
+        finish_listen(view.win, &view.song_copied, true);
+        assert!(!view.song_copied.get());
+        finish_listen(view.win, &view.song_copied, false);
+        assert!(view.song_copied.get());
+        assert_eq!(Data::clipboard().and_then(|data| data.text()).as_deref(), Some(SONG));
+        view.win.destroy();
     }
 }
