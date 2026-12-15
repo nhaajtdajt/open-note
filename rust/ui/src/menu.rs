@@ -36,9 +36,12 @@ pub enum Icon {
     Swatch(Color),
 }
 
+type PaintButton = Box<dyn Fn(&Canvas, Rect)>;
+type SetSlider = Box<dyn FnMut(&mut dyn Any, f64)>;
+
 /// One button of a row of them (the note colors).
 pub struct MenuButton {
-    paint: Box<dyn Fn(&Canvas, Rect)>,
+    paint: PaintButton,
     tip: String,
     action: Option<AppFn>,
 }
@@ -49,7 +52,7 @@ struct Slider {
     value: Cell<f64>,
     label: Box<dyn Fn(f64) -> String>,
     tip: String,
-    set: RefCell<Box<dyn FnMut(&mut dyn Any, f64)>>,
+    set: RefCell<SetSlider>,
 }
 
 enum Kind {
@@ -109,7 +112,7 @@ impl Item {
         label: impl Fn(f64) -> String + 'static,
         mut set: impl FnMut(&mut A, f64) + 'static,
     ) -> Item {
-        let set: Box<dyn FnMut(&mut dyn Any, f64)> = Box::new(move |app, v| set(app.downcast_mut().expect("the app that runs"), v));
+        let set: SetSlider = Box::new(move |app, v| set(app.downcast_mut().expect("the app that runs"), v));
         let slider = Slider { min: *range.start(), max: *range.end(), value: Cell::new(value), label: Box::new(label), tip: tip.into(), set: RefCell::new(set) };
         Item::of(String::new(), Kind::Slider(Rc::new(slider)))
     }

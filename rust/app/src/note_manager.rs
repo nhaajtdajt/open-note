@@ -108,6 +108,12 @@ impl NoteManager {
         self.windows.get_mut(&id)
     }
 
+    pub fn attachment_resized(&mut self, win: WinId) {
+        if let Some(window) = self.windows.values_mut().find(|w| w.win == win) {
+            window.editor.attachment_resized();
+        }
+    }
+
     /// A window with its note.
     pub fn both(&mut self, id: Guid) -> Option<(&mut NoteWindow, &mut Note)> {
         Some((self.windows.get_mut(&id)?, self.data.notes.iter_mut().find(|n| n.id == id)?))

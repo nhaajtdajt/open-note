@@ -40,6 +40,7 @@ pub fn drop(m: &mut NoteManager, id: Guid, data: &Data, at: Point) -> bool {
     if w.editor.read_only || data.files().is_empty() {
         return false;
     }
+    w.editor.cancel_composition();
     let at = w.editor.position_at(at);
     let taken = try_insert(m, id, data, Some(at));
     if taken {
@@ -51,7 +52,9 @@ pub fn drop(m: &mut NoteManager, id: Guid, data: &Data, at: Point) -> bool {
 /// Ctrl+V and the menu's Paste.
 pub fn paste(m: &mut NoteManager, id: Guid) {
     let Some(data) = Data::clipboard() else { return };
-    if m.window(id).is_none_or(|w| w.editor.read_only) || try_insert(m, id, &data, None) {
+    let Some(w) = m.window(id).filter(|w| !w.editor.read_only) else { return };
+    w.editor.cancel_composition();
+    if try_insert(m, id, &data, None) {
         return;
     }
     if let Some(w) = m.window(id) {
@@ -65,7 +68,25 @@ pub fn paste(m: &mut NoteManager, id: Guid) {
 fn try_insert(m: &mut NoteManager, id: Guid, data: &Data, drop_at: Option<Pos>) -> bool {
     let files: Vec<_> = data.files().into_iter().filter(|f| is_attachable(f) && f.is_file()).collect();
     if !files.is_empty() {
-        media::insert_files(m, id, files, drop_at);
+        let mut at = drop_at;
+        if let Some(markup) = data.note_selection() {
+            let paths: Vec<_> = image_store::referenced(&markup).collect();
+            if let Some((w, _, images)) = m.all_three(id) {
+                w.editor.cancel_composition();
+                if let Some(at) = at {
+                    w.editor.select(at, at);
+                }
+                if !paths.is_empty() && paths.iter().all(|p| images.full_path(p).is_some_and(|f| files.contains(&f))) {
+                    w.editor.paste_markup(&markup, |p| attachment_view::make(images, p, w.win));
+                    super::text_changed(m, id);
+                    return true;
+                }
+                // A different data folder needs copies of the attachments.
+                w.editor.paste(data);
+                at = Some(w.editor.selection().caret);
+            }
+        }
+        media::insert_files(m, id, files, at);
         return true;
     }
     if data.text().is_some_and(|text| !text.trim().is_empty()) {
@@ -136,6 +157,37 @@ impl Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cutting_and_pasting_an_attachment_keeps_both_captions() {
+        use crate::note_manager::NewNote;
+        use opennote_ui::run;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn SetErrorMode(mode: u32) -> u32; }
+        unsafe { SetErrorMode(0x8003); }
+        let folder = std::env::temp_dir().join(format!("mixed-paste-{}", Guid::new().to_n()));
+        run::install(App::scripted(folder.clone()));
+        run::with(|app: &mut App| {
+            let m = &mut app.notes;
+            let path = m.images.save(&[1], "png").unwrap();
+            let text = format!("**before**\r\n{}\r\nafter", image_store::line(&path));
+            let source = m.create_note(NewNote { text: text.clone(), activate: false, ..Default::default() });
+            let destination = m.create_note(NewNote { activate: false, ..Default::default() });
+            let w = m.window(source).unwrap();
+            w.editor.select_all();
+            let data = w.editor.copied().offered();
+            w.editor.delete_selection();
+            super::super::text_changed(m, source);
+            assert!(m.note(source).unwrap().text.is_empty());
+            assert!(try_insert(m, destination, &data, None));
+            super::super::text_changed(m, destination);
+            assert_eq!(m.note(destination).unwrap().text, text);
+            m.shutdown();
+        });
+        run::pump();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn what_a_note_takes() {

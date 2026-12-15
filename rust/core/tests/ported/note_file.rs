@@ -155,3 +155,14 @@ fn suggested_name_drops_characters_windows_refuses() {
     assert_eq!(suggested_name(&note("a/b:c", "")), "a b c");
     assert_eq!(suggested_name(&note("", "")), "Note");
 }
+
+#[test]
+fn export_preserves_an_existing_tmp_sibling() {
+    let dir = crate::facade::Folder::new();
+    let destination = dir.0.join("meeting.onote");
+    let sibling = dir.0.join("meeting.onote.tmp");
+    std::fs::write(&sibling, b"existing sibling").unwrap();
+    opennote_core::note_file::write_file(&destination, b"export").unwrap();
+    assert_eq!(std::fs::read(sibling).unwrap(), b"existing sibling");
+    assert_eq!(std::fs::read(destination).unwrap(), b"export");
+}

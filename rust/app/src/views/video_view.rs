@@ -35,10 +35,10 @@ pub(super) struct VideoView<A> {
 impl<A: Application> VideoView<A> {
     pub fn new(file: File, host: Host<A>) -> Self {
         let missing = !file.full.is_file();
-        let still = Live::new(Still::default());
+        let mut still = Live::new(Still::default());
         if !missing {
-            let (path, id) = (file.full.clone(), still.id);
-            std::thread::spawn(move || {
+            let path = file.full.clone();
+            still.queue_preview(move |id| {
                 let image = shell_media::thumbnail(&path, 640);
                 let length = shell_media::length(&path);
                 host.deliver(id, (image, length), |still: &mut Still, (image, length)| {

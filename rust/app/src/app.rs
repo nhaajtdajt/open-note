@@ -18,7 +18,7 @@ use opennote_ui::{later, outside, post, quit, time, Application, Event, WinId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use texts::{t, t_with};
 
 /// How long the helper left behind at shutdown waits before bringing Open Note back.
@@ -72,18 +72,23 @@ pub fn start(args: Vec<String>) -> i32 {
     let mut instance = match single_instance::start(&id, &launch) {
         Ok(Some(instance)) => instance,
         Ok(None) => return 0,
+        Err(_) if launch.exit => return 1,
         Err(e) => {
             crate::couldnt_start(&e.message(), &data);
             return 1;
         }
     };
+    if let Err(e) = instance.lock_data(&data) {
+        crate::couldnt_start(&e.to_string(), &data);
+        return 1;
+    }
     let heard = instance.listen(
         || {
             post(|a: &mut App| {
                 a.notes.create_note(Default::default());
             })
         },
-        || post(|a: &mut App| a.exit()),
+        || post(App::exit_from_signal),
     );
     log_panics(&data);
 
@@ -174,12 +179,12 @@ impl App {
         let warning = self.settings_error.take();
         self.register_hotkeys(warning);
         self._session = SessionEnd::watch(|| {
-            // The app may be in the middle of a handler: then it saves as soon as that is over.
-            if opennote_ui::run::try_with(App::session_ending).is_none() {
-                opennote_ui::post(|a: &mut App| a.session_ending());
-            }
+            opennote_ui::run::try_with(App::session_ending).unwrap_or_else(|| {
+                post(|a: &mut App| { a.save_before_exit(); });
+                false
+            })
         }).ok();
-        self._agents = AgentServer::start(id, answer_agent).ok();
+        self._agents = AgentServer::start_deadlined(id, answer_agent).ok();
 
         let read_failed = self.notes.settings.read_failed;
         let seen = |x: &mut AppSettings| x.whats_new_seen = NoteManager::WHATS_NEW_ID.into();
@@ -345,7 +350,8 @@ impl App {
     fn register_hotkeys(&self, extra_warning: Option<String>) {
         let Some(hotkeys) = &self.hotkeys else { return };
         let s = &self.notes.settings;
-        let wanted: [(&str, fn(&mut App)); 9] = [
+        type HotkeyAction<'a> = (&'a str, fn(&mut App));
+        let wanted: [HotkeyAction<'_>; 9] = [
             (&s.new_note_hotkey, |a| {
                 a.notes.create_note(Default::default());
             }),
@@ -501,6 +507,17 @@ impl App {
         }
     }
 
+    fn save_before_exit(&mut self) -> bool {
+        self.notes.finish_inputs();
+        self.notes.try_save().is_ok()
+    }
+
+    fn exit_from_signal(&mut self) {
+        if self.save_before_exit() {
+            self.exit();
+        }
+    }
+
     pub fn exit(&mut self) {
         self.speech.stop();
         self.notes.shutdown();
@@ -512,9 +529,13 @@ impl App {
 
     /// Windows asks whether the session may end. Another app may then block the shutdown and the PC
     /// just goes to sleep instead: save, and leave a helper behind that restarts Open Note then.
-    fn session_ending(&mut self) {
+    fn session_ending(&mut self) -> bool {
+        if !self.save_before_exit() {
+            return false;
+        }
         self.exit();
         system::leave_resume_helper(&self.data_directory.to_string_lossy());
+        true
     }
 }
 
@@ -537,6 +558,11 @@ impl Application for App {
         let Some(mut view) = self.views.remove(&win) else { return NoteManager::event(self, win, e) };
         let handled = view.event(self, e);
         if matches!(e, Event::Destroyed) {
+            for cached in [&mut self.help, &mut self.notes_list, &mut self.api_keys] {
+                if *cached == win {
+                    *cached = WinId::NONE;
+                }
+            }
             self.trim_soon(2.0);
         } else {
             self.views.insert(win, view);
@@ -560,9 +586,12 @@ impl Application for App {
 // ---------- AI agents on this PC (Services/AgentServer.cs) ----------
 
 /// On the pipe's thread: the UI thread does it, this one waits for the answer.
-fn answer_agent(command: Command) -> Reply {
+fn answer_agent(command: Command, deadline: Instant) -> Reply {
     let (answer, answered) = mpsc::channel();
     post(move |a: &mut App| {
+        if Instant::now() >= deadline {
+            return;
+        }
         let reply = match command {
             Command::OpenFile(file) => {
                 a.open_note_file(Path::new(&file));
@@ -575,7 +604,7 @@ fn answer_agent(command: Command) -> Reply {
         };
         let _ = answer.send(reply);
     });
-    answered.recv().unwrap_or_else(|_| Reply { code: 1, output: "Open Note couldn't do that: it is closing.".into() })
+    answered.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| Reply { code: 1, output: "Open Note didn't answer in time.".into() })
 }
 
 impl AgentNotes for App {
@@ -627,5 +656,83 @@ pub fn log_error(data: &Path, what: &str) {
     }
     if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
         let _ = write!(log, "[{}] {what}\n\n", opennote_core::DateTime::utc_now().to_iso());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opennote_ui::run;
+    use std::fs;
+
+    fn test_app() -> PathBuf {
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn SetErrorMode(mode: u32) -> u32; }
+        unsafe { SetErrorMode(0x8003); }
+        let folder = std::env::temp_dir().join(format!("opennote-app-test-{}", Guid::new().to_n()));
+        run::install(App::scripted(folder.clone()));
+        folder
+    }
+
+    #[test]
+    fn exit_signal_keeps_changes_in_memory_when_saving_fails() {
+        let folder = test_app();
+        let store = NoteStore::new(&folder);
+        let note = Note { text: "persisted".into(), ..Default::default() };
+        let id = note.id;
+        store.save(&opennote_core::StoreData { notes: vec![note], ..Default::default() }).unwrap();
+        run::install(App::scripted(folder.clone()));
+        let temp = folder.join("notes.json.tmp");
+        fs::create_dir(&temp).unwrap();
+        run::with(|app: &mut App| {
+            app.notes.append_text(id, "unsaved");
+            app.exit_from_signal();
+            assert!(app.notes.note(id).unwrap().text.ends_with("unsaved"));
+            let mut message = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+            use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PM_REMOVE, WM_QUIT};
+            assert!(!unsafe { PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+            fs::remove_dir(&temp).unwrap();
+            assert!(app.notes.try_save().is_ok());
+        });
+        assert!(NoteStore::new(&folder).load().unwrap().note(id).unwrap().text.ends_with("unsaved"));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_agent_request_expires_while_the_ui_is_busy() {
+        let folder = test_app();
+        let note = Note { text: "keep".into(), ..Default::default() };
+        let id = note.id;
+        NoteStore::new(&folder).save(&opennote_core::StoreData { notes: vec![note], ..Default::default() }).unwrap();
+        run::install(App::scripted(folder.clone()));
+        let reply = answer_agent(
+            Command::Run { args: vec!["add".into(), id.to_string(), "--text".into(), "expired".into()], cwd: String::new() },
+            Instant::now() + Duration::from_millis(20),
+        );
+        assert_eq!(reply.code, 1);
+        run::pump();
+        run::with(|app: &mut App| assert_eq!(app.notes.note(id).unwrap().text, "keep"));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn destroyed_views_clear_the_cached_shortcut_ids() {
+        struct Dummy;
+        impl View for Dummy {
+            fn event(&mut self, _: &mut App, _: &Event) -> bool { true }
+            fn paint(&mut self, _: &Canvas) {}
+        }
+
+        let folder = test_app();
+        run::with(|app: &mut App| {
+            let (help, list, keys) = (WinId(101), WinId(102), WinId(103));
+            (app.help, app.notes_list, app.api_keys) = (help, list, keys);
+            for win in [help, list, keys] {
+                app.add_view(win, Box::new(Dummy));
+                assert!(app.event(win, &Event::Destroyed));
+            }
+            assert_eq!([app.help, app.notes_list, app.api_keys], [WinId::NONE; 3]);
+        });
+        fs::remove_dir_all(folder).unwrap();
     }
 }

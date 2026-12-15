@@ -83,6 +83,27 @@ fn ask(name: &str, args: &[Node]) -> Node {
     Node::Str(Some(answer))
 }
 
+fn expected_answer(name: &str, args: &[Node], recorded: &Node) -> Node {
+    if matches!(name, "NotesFile" | "NoteTexts" | "OnoteWrite" | "AgentRun") {
+        let json = text(&args[0]);
+        if let Ok(Node::Object(fields)) = Node::parse(json.trim_start_matches('\u{feff}')) {
+            if fields.iter().rev().find(|(key, _)| key == "version")
+                .is_some_and(|(_, value)| matches!(value, Node::Number(v) if *v > f64::from(opennote_core::StoreData::CURRENT_VERSION))) {
+                return Node::Str(Some("damaged".into())); // Rust protects stores written by a newer version.
+            }
+        }
+    }
+    if name == "SettingsFile" {
+        if let Node::Str(Some(recorded)) = recorded {
+            if let Some((_, details)) = recorded.strip_prefix("settings.json could not be read ('")
+                .and_then(|error| error.rsplit_once("' is an invalid JSON literal. Expected the literal ")) {
+                return Node::Str(Some(format!("settings.json could not be read (Invalid JSON literal. Expected the literal {details}")));
+            }
+        }
+    }
+    recorded.clone()
+}
+
 #[test]
 fn the_port_answers_what_the_csharp_app_answered() {
     let file = std::env::var("OPENNOTE_CASES").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../oracle/cases.jsonl").into());
@@ -103,7 +124,7 @@ fn the_port_answers_what_the_csharp_app_answered() {
             continue; // recorded on a PC in another time zone
         }
         let answer = ask(&name, args);
-        if answer != *expected {
+        if answer != expected_answer(&name, args, expected) {
             wrong.push(format!("{line}\n  port: {answer:?}"));
         }
         *count.entry(name).or_default() += 1;

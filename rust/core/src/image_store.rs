@@ -8,6 +8,7 @@ use crate::ui;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub const FOLDER_NAME: &str = "images";
@@ -81,7 +82,8 @@ fn is_id(id: &[u8]) -> bool {
 fn names_in_file(raw: &str) -> impl Iterator<Item = String> + '_ {
     [FOLDER_NAME, VIDEO_FOLDER, VOICE_FOLDER].into_iter().flat_map(move |folder| {
         raw.match_indices(folder).filter_map(move |(at, _)| {
-            let name = raw.as_bytes()[at + folder.len()..].strip_prefix(b"/")?;
+            let rest = &raw.as_bytes()[at + folder.len()..];
+            let name = [b"/".as_slice(), br"\/", br"\u002f", br"\u002F"].into_iter().find_map(|slash| rest.strip_prefix(slash))?;
             let (id, rest) = name.split_at_checked(32)?;
             let extension = rest.strip_prefix(b".")?.iter().take(4).take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit()).count();
             (is_id(id) && extension >= 3).then(|| String::from_utf8_lossy(&name[..33 + extension]).into_owned())
@@ -149,22 +151,45 @@ impl ImageStore {
             // One of them can't be read now: keep everything, try again next start.
             let Some(raw) = raw else { return 0 };
             used.extend(names_in_file(raw));
+            let mut reader = crate::json::Reader::new(raw.as_bytes(), true);
+            while let Ok(token) = reader.read() {
+                match token {
+                    crate::json::Token::None => break,
+                    crate::json::Token::Str => {
+                        if let Some(decoded) = reader.text() {
+                            used.extend(names_in_file(&decoded));
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
-        let folders = [FOLDER_NAME, VIDEO_FOLDER, VOICE_FOLDER].map(|f| self.data_directory.join(f));
-        folders
-            .iter()
-            .filter_map(|f| fs::read_dir(f).ok())
-            .flatten()
-            .flatten()
-            .filter(|file| delete_unless_used(&file.path(), &used))
-            .count()
+        const REPARSE_POINT: u32 = 0x400;
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const SHARE_READ_WRITE: u32 = 3;
+        [FOLDER_NAME, VIDEO_FOLDER, VOICE_FOLDER].into_iter().map(|folder| {
+            let path = self.data_directory.join(folder);
+            // Keep the directory open without delete sharing while following its path.
+            let Ok(directory) = fs::OpenOptions::new().read(true).share_mode(SHARE_READ_WRITE)
+                .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(&path) else { return 0 };
+            if !directory.metadata().is_ok_and(|m| m.is_dir() && m.file_attributes() & REPARSE_POINT == 0) {
+                return 0;
+            }
+            let Ok(files) = fs::read_dir(path) else { return 0 };
+            files.filter_map(Result::ok).filter(|file| {
+                let name = file.file_name();
+                let Some(name) = name.to_str() else { return false };
+                let stored_name = name.strip_suffix(".part").unwrap_or(name);
+                is_safe_path(&format!("{folder}/{stored_name}")) && delete_unless_used(&file.path(), name, &used)
+            }).count()
+        }).sum()
     }
 }
 
 /// A file in use (e.g. open in a viewer) or read-only stays; next start tries again.
-fn delete_unless_used(file: &Path, used: &HashSet<String>) -> bool {
-    let name = file.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+fn delete_unless_used(file: &Path, name: &str, used: &HashSet<String>) -> bool {
     // remove_file would delete a read-only file too, which C#'s File.Delete refuses.
-    let deletable = fs::symlink_metadata(file).is_ok_and(|m| !m.is_dir() && !m.permissions().readonly());
-    deletable && !used.contains(&name) && fs::remove_file(file).is_ok()
+    let deletable = fs::symlink_metadata(file).is_ok_and(|m| m.is_file() && !m.permissions().readonly());
+    deletable && !used.contains(name) && fs::remove_file(file).is_ok()
 }

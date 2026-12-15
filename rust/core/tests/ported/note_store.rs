@@ -124,6 +124,54 @@ fn second_save_keeps_previous_version_as_backup() {
 }
 
 #[test]
+fn restart_promotes_the_completed_temp_save() {
+    let dir = Folder::new();
+    let mut store = NoteStore::new(&dir.0);
+    store.save(&with(vec![note("before recording")])).unwrap();
+    let staged = Folder::new();
+    let newer = NoteStore::new(&staged.0);
+    newer.save(&with(vec![note("![voice](voice/0123456789abcdef0123456789abcdef.wav)")])).unwrap();
+    fs::write(dir.0.join("notes.json.tmp"), fs::read(newer.file_path()).unwrap()).unwrap();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.notes[0].text, "![voice](voice/0123456789abcdef0123456789abcdef.wav)");
+    assert!(fs::read_to_string(store.backup_path()).unwrap().contains("before recording"));
+}
+
+#[test]
+fn duplicate_note_ids_are_repaired_without_dropping_records() {
+    let dir = Folder::new();
+    let store = NoteStore::new(&dir.0);
+    let first = note("first");
+    let second = Note { id: first.id, ..note("second") };
+    store.save(&with(vec![first.clone(), second])).unwrap();
+    let data = load(&dir);
+    assert_eq!(data.notes[0].id, first.id);
+    assert_ne!(data.notes[1].id, first.id);
+    assert_eq!(&data.notes[1].text, "second");
+}
+
+#[test]
+fn future_store_is_preserved_without_downgrading_it() {
+    let dir = Folder::new();
+    let store = NoteStore::new(&dir.0);
+    for original in [
+        br#"{"version":999,"notes":[{"text":"hello","futureField":true}]}"#.as_slice(),
+        br#"{"version":999,"notes":{"format":"changed"}}"#,
+    ] {
+        fs::write(store.file_path(), original).unwrap();
+        assert!(NoteStore::new(&dir.0).load().is_err());
+        assert_eq!(fs::read(store.file_path()).unwrap(), original);
+    }
+}
+
+#[test]
+fn unavailable_recovery_listing_suppresses_cleanup() {
+    let dir = Folder::new();
+    let store = NoteStore::new(dir.0.join("missing"));
+    assert_eq!(store.other_note_files(), [None]);
+}
+
+#[test]
 fn corrupt_file_falls_back_to_backup_and_sets_corrupt_file_aside() {
     let dir = Folder::new();
     let store = NoteStore::new(&dir.0);
@@ -288,4 +336,26 @@ fn numbers_too_big_to_write_are_replaced_so_saving_keeps_working() {
     assert_eq!((data.notes[0].opacity, data.notes[0].font_size), (0.9, 14.0));
     NoteStore::new(&dir.0).save(&data).unwrap();
     assert_eq!(load(&dir).notes[0].text, "x");
+}
+
+#[test]
+fn save_replaces_an_existing_file_on_a_long_path() {
+    let dir = Folder::new();
+    let path = ["a".repeat(100), "b".repeat(100), "c".repeat(100)].iter().fold(dir.0.clone(), |p, name| p.join(name));
+    let mut store = NoteStore::new(path);
+    store.save(&with(vec![note("first")])).unwrap();
+    store.save(&with(vec![note("second")])).unwrap();
+    assert_eq!(store.load().unwrap().notes[0].text, "second");
+    assert!(fs::read_to_string(store.backup_path()).unwrap().contains("first"));
+}
+
+#[test]
+fn malformed_settings_literal_does_not_disclose_later_values() {
+    let dir = Folder::new();
+    let input = r#"{"allowAgents": falze, "geminiApiKeys": ["marker-for-test"]}"#;
+    fs::write(AppSettings::path_in(&dir.0), input).unwrap();
+    let (settings, message) = AppSettings::load(&dir.0);
+    assert!(settings.read_failed);
+    let message = message.unwrap();
+    assert!(message.contains("allowAgents") && !message.contains("marker-for-test"));
 }

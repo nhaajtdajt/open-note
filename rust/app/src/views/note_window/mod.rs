@@ -587,7 +587,7 @@ pub fn reload_text(m: &mut NoteManager, id: Guid) {
     let Some((w, note, images)) = m.all_three(id) else { return };
     let win = w.win;
     media::stop_media(w);
-    w.editor.load(&note.text, |path| attachment_view::make(images, path, win));
+    w.editor.reload_markup(&note.text, |path| attachment_view::make(images, path, win));
     let end = w.editor.document().end(); // where the new lines are
     w.editor.select(end, end);
     w.editor.scroll_to_end();

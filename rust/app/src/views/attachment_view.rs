@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::{self, mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 pub(super) const PLAY: &str = "\u{f5b0}";
@@ -62,8 +63,10 @@ pub fn make_for<A: Application>(
     })
 }
 
-/// A frame's natural size or a picture's size changed: the note-window job connects this to its editor.
-pub fn resized(_app: &mut App, _win: WinId) {}
+/// Keep the text and scroll extent in sync with a frame's natural size.
+pub fn resized(app: &mut App, win: WinId) {
+    app.notes.attachment_resized(win);
+}
 
 /// Can Windows read it as a picture?
 pub fn is_readable(file: &Path) -> bool {
@@ -112,16 +115,38 @@ impl<A: Application> Host<A> {
     }
 }
 
+type AudiblePlayer = (WinId, u64, Weak<RefCell<Playing>>);
+
 thread_local! {
     static NEXT_ID: Cell<u64> = const { Cell::new(0) };
     static VIEWS: RefCell<HashMap<u64, Weak<dyn Any>>> = RefCell::new(HashMap::new());
-    static AUDIBLE: RefCell<Option<(WinId, u64, Weak<RefCell<Playing>>)>> = const { RefCell::new(None) };
+    static AUDIBLE: RefCell<Option<AudiblePlayer>> = const { RefCell::new(None) };
+}
+
+type PreviewJob = Box<dyn FnOnce() + Send>;
+
+fn preview_queue() -> Option<&'static mpsc::Sender<PreviewJob>> {
+    static QUEUE: OnceLock<Option<mpsc::Sender<PreviewJob>>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (send, receive) = mpsc::channel::<PreviewJob>();
+        let receive = Arc::new(Mutex::new(receive));
+        let workers = (0..2).filter(|_| {
+            let receive = receive.clone();
+            std::thread::Builder::new().name("Attachment preview".into()).spawn(move || loop {
+                let next = receive.lock().unwrap().recv();
+                let Ok(job) = next else { break };
+                job();
+            }).is_ok()
+        }).count();
+        (workers > 0).then_some(send)
+    }).as_ref()
 }
 
 /// Only its id crosses threads. A pending result doesn't keep a deleted attachment alive.
 pub(super) struct Live<T> {
     pub id: u64,
     pub state: Rc<RefCell<T>>,
+    preview: Option<Arc<()>>,
 }
 
 fn next_id() -> u64 {
@@ -134,7 +159,18 @@ impl<T: 'static> Live<T> {
         let state = Rc::new(RefCell::new(state));
         let erased: Rc<dyn Any> = state.clone();
         VIEWS.with(|views| views.borrow_mut().insert(id, Rc::downgrade(&erased)));
-        Self { id, state }
+        Self { id, state, preview: None }
+    }
+
+    pub fn queue_preview(&mut self, run: impl FnOnce(u64) + Send + 'static) {
+        let Some(queue) = preview_queue() else { return };
+        let alive: sync::Weak<()> = Arc::downgrade(self.preview.get_or_insert_with(Arc::default));
+        let id = self.id;
+        let _ = queue.send(Box::new(move || {
+            if alive.strong_count() > 0 {
+                run(id);
+            }
+        }));
     }
 }
 
@@ -428,6 +464,33 @@ mod tests {
             assert_eq!(embed.borrow().markup(), image_store::line(path));
         }
         assert!(make(&images, "images/../not-a-note.png", WinId::NONE).is_none());
+    }
+
+    #[test]
+    fn attachment_preview_workers_bound_concurrent_io() {
+        let gate = Arc::new(sync::Barrier::new(3));
+        let (send, receive) = mpsc::channel();
+        let views: Vec<_> = (0..6).map(|i| {
+            let mut live = Live::new(());
+            let (send, gate) = (send.clone(), gate.clone());
+            live.queue_preview(move |_| {
+                send.send(i).unwrap();
+                if i < 2 {
+                    gate.wait();
+                }
+            });
+            live
+        }).collect();
+        let wait = Duration::from_secs(5);
+        let mut started = [receive.recv_timeout(wait).unwrap(), receive.recv_timeout(wait).unwrap()];
+        started.sort();
+        let third = receive.try_recv();
+        gate.wait();
+        assert_eq!(started, [0, 1]);
+        assert_eq!(third, Err(mpsc::TryRecvError::Empty));
+        for _ in 2..views.len() {
+            receive.recv_timeout(wait).unwrap();
+        }
     }
 
     #[test]

@@ -161,25 +161,51 @@ fn save_as_file(app: &mut App, id: Guid) {
     outside(ask, move |a: &mut App, chosen| {
         let Some((path, filter)) = chosen else { return };
         let as_text = filter == 1 || path.to_string_lossy().to_lowercase().ends_with(".txt");
-        let message = match write_file(&a.notes, id, &path, as_text) {
-            Ok(()) => t_with("Saved as {0}", &[&path.file_name().unwrap_or_default().to_string_lossy()]),
-            Err(reason) => t_with("Couldn't save the file: {0}", &[&reason]),
-        };
-        show_notice(&mut a.notes, id, &message);
+        let Some(note) = a.notes.note(id).cloned() else { return };
+        let images = a.notes.images.clone();
+        let too_big = t("the note's pictures are too big for one file.");
+        let worker = std::thread::Builder::new().name("Export note".into()).spawn(move || {
+            let result = write_file(&note, &images, &path, as_text, too_big);
+            opennote_ui::post(move |a: &mut App| {
+                if a.notes.window(id).is_some_and(|w| w.win == win) {
+                    let message = match result {
+                        Ok(()) => t_with("Saved as {0}", &[&path.file_name().unwrap_or_default().to_string_lossy()]),
+                        Err(reason) => t_with("Couldn't save the file: {0}", &[&reason]),
+                    };
+                    show_notice(&mut a.notes, id, &message);
+                }
+            });
+        });
+        if let Err(e) = worker {
+            show_notice(&mut a.notes, id, &t_with("Couldn't save the file: {0}", &[&e.to_string()]));
+        }
     });
 }
 
-fn write_file(m: &NoteManager, id: Guid, path: &File, as_text: bool) -> Result<(), String> {
-    let Some(note) = m.note(id) else { return Ok(()) };
+fn write_file(note: &opennote_core::Note, images: &opennote_core::ImageStore, path: &File, as_text: bool, too_big: &str) -> Result<(), String> {
     // A picture that can't be read now stops the save (with the reason), so a file is never quietly missing
     // one. A picture that is gone is left out.
     let mut unreadable = None;
     let bytes = if as_text {
         note_file::to_text_file(note)
     } else {
+        let mut encoded_left = note_file::MAX_BYTES;
         let read = |path: &str| {
-            let file = m.images.full_path(path).filter(|f| f.is_file())?;
-            std::fs::read(&file).map_err(|e| unreadable = Some(FileError::new(&e, &file).message)).ok()
+            if unreadable.is_some() {
+                return None;
+            }
+            let file = images.full_path(path).filter(|f| f.is_file())?;
+            let limit = encoded_left / 4 * 3;
+            match attachment_bytes(&file, limit, too_big) {
+                Ok(bytes) => {
+                    encoded_left -= (bytes.len() as u64).div_ceil(3) * 4;
+                    Some(bytes)
+                }
+                Err(error) => {
+                    unreadable = Some(error);
+                    None
+                }
+            }
         };
         note_file::to_onote(note, read).map_err(|e| e.message)?
     };
@@ -187,7 +213,41 @@ fn write_file(m: &NoteManager, id: Guid, path: &File, as_text: bool) -> Result<(
         return Err(reason);
     }
     if bytes.len() as u64 > note_file::MAX_BYTES {
-        return Err(t("the note's pictures are too big for one file.").into()); // Open Note wouldn't open it again
+        return Err(too_big.to_owned()); // Open Note wouldn't open it again
     }
     note_file::write_file(path, &bytes).map_err(|e| e.message)
+}
+
+fn attachment_bytes(file: &File, limit: u64, too_big: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let error = |e: std::io::Error| FileError::new(&e, file).message;
+    let input = std::fs::File::open(file).map_err(error)?;
+    let size = input.metadata().map_err(error)?.len();
+    if size > limit {
+        return Err(too_big.into());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    input.take(limit + 1).read_to_end(&mut bytes).map_err(error)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_big.into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_rejects_a_large_attachment_before_reading_it() {
+        let dir = std::env::temp_dir().join(format!("export-limit-{}", Guid::new().to_n()));
+        let images = opennote_core::ImageStore::new(&dir);
+        let relative = images.new_path("mp4").unwrap();
+        let full = images.full_path(&relative).unwrap();
+        // A short size budget exercises the same preflight without allocating a large file.
+        std::fs::write(&full, b"12345").unwrap();
+        assert_eq!(attachment_bytes(&full, 4, "too big").unwrap_err(), "too big");
+        assert_eq!(attachment_bytes(&full, 5, "too big").unwrap(), b"12345");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

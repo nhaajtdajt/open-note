@@ -42,7 +42,7 @@ fn cleanup_keeps_pictures_the_backup_still_uses_and_skips_when_one_cant_be_read(
     assert_eq!(store.delete_unreferenced([], &[None]), 0);
     assert!(store.full_path(&unused).unwrap().exists());
     // The backup mentions one picture (inside escaped JSON text): only the other one goes.
-    let backup = format!(r#"{{"notes":[{{"text":"old\r\n{}"}}]}}"#, line(&in_backup));
+    let backup = format!(r#"{{"notes":[{{"text":"old\r\n{}"}}]}}"#, line(&in_backup).replace('/', r"\/"));
     assert_eq!(store.delete_unreferenced([], &[Some(backup)]), 1);
     assert!(store.full_path(&in_backup).unwrap().exists());
     assert!(!store.full_path(&unused).unwrap().exists());
@@ -81,4 +81,42 @@ fn cleanup_leaves_read_only_files() {
     std::fs::set_permissions(&path, permissions).unwrap();
     assert_eq!(store.delete_unreferenced([], &[]), 0);
     assert!(path.exists());
+}
+
+#[test]
+fn cleanup_only_deletes_generated_attachments() {
+    let dir = Folder::new();
+    let store = ImageStore::new(&dir.0);
+    let unused = store.full_path(&store.save(&[1], "png").unwrap()).unwrap();
+    let unrelated = store.folder().join("family.png");
+    std::fs::write(&unrelated, b"keep").unwrap();
+    assert_eq!(store.delete_unreferenced([], &[]), 1);
+    assert!(!unused.exists());
+    assert_eq!(std::fs::read(unrelated).unwrap(), b"keep");
+}
+
+#[test]
+fn cleanup_skips_a_junction_to_another_folder() {
+    let dir = Folder::new();
+    let sibling = Folder::new();
+    let external = sibling.0.join("0123456789abcdef0123456789abcdef.mp4");
+    std::fs::write(&external, b"keep").unwrap();
+    let junction = dir.0.join("videos");
+    assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"])
+        .arg(&junction).arg(&sibling.0).output().unwrap().status.success());
+    let deleted = ImageStore::new(&dir.0).delete_unreferenced([], &[]);
+    std::fs::remove_dir(junction).unwrap();
+    assert_eq!(deleted, 0);
+    assert_eq!(std::fs::read(external).unwrap(), b"keep");
+}
+
+#[test]
+fn startup_preserves_an_unfinished_voice_capture() {
+    let dir = Folder::new();
+    let store = ImageStore::new(&dir.0);
+    let path = store.full_path(&store.new_path("wav").unwrap()).unwrap();
+    let pending = path.with_extension("wav.recording");
+    std::fs::write(&pending, b"audio captured before a crash").unwrap();
+    assert_eq!(store.delete_unreferenced([], &[]), 0);
+    assert!(pending.is_file());
 }

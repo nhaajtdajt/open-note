@@ -1,8 +1,8 @@
-//! One running copy per data folder, the same names as the C# app (Program.cs, App.Start), so the
-//! two never run on one folder at the same time. A second launch asks the running copy for a new
-//! note, hands it a note file, or (`--exit`) asks it to save and quit.
+//! One running copy per data folder. The usual paths use the same event and mutex names as the
+//! C# app. A second launch asks for a new note, opens a note file, or asks it to save and quit.
 
 use std::path::{Path, PathBuf};
+use std::os::windows::fs::OpenOptionsExt;
 use std::time::Duration;
 
 use windows::core::{Result, HSTRING};
@@ -26,7 +26,7 @@ fn data_directory_in(local: &Path, folder: &str, move_old: bool) -> PathBuf {
     }
     // A DeskNotes still running would recreate its folder on its next save, stranding
     // those edits: ask it to save and quit first.
-    let id = instance_id(&legacy.to_string_lossy());
+    let id = path_id(&legacy.to_string_lossy());
     if let Some(running) = open_mutex(&format!(r"Local\DeskNotes-{id}")) {
         set_event(&format!(r"Local\DeskNotes-exit-{id}"));
         if !wait_for_exit(&running) {
@@ -70,6 +70,23 @@ pub fn without_data_argument(args: &[String]) -> Vec<String> {
 /// 16 hex digits that stand for a data folder in the names below: the start of the SHA-256 of its
 /// upper-case path, as UTF-8.
 pub fn instance_id(data_directory: &str) -> String {
+    let path = Path::new(data_directory);
+    for ancestor in path.ancestors() {
+        let Ok(full) = ancestor.canonicalize() else { continue };
+        let rest = path.strip_prefix(ancestor).expect("ancestor is a prefix");
+        let resolved = if rest.as_os_str().is_empty() { full } else { full.join(rest) };
+        let resolved = resolved.to_string_lossy();
+        let normalized = if let Some(unc) = resolved.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            resolved.strip_prefix(r"\\?\").unwrap_or(&resolved).to_owned()
+        };
+        return path_id(&normalized);
+    }
+    path_id(data_directory)
+}
+
+fn path_id(data_directory: &str) -> String {
     let upper = to_upper_invariant(data_directory);
     let mut hash = [0u8; 32];
     unsafe {
@@ -105,13 +122,23 @@ pub fn start(id: &str, launch: &Launch) -> Result<Option<Instance>> {
         (mutex, GetLastError() != ERROR_ALREADY_EXISTS)
     };
     if first && !launch.exit {
-        return Ok(Some(Instance { mutex, names: [new_note_event(id), exit_event(id)], listening: None }));
+        return Ok(Some(Instance { mutex, names: [new_note_event(id), exit_event(id)], listening: None, data_lock: None }));
     }
     let mut owned = first;
     if let (false, false, Some(file)) = (launch.resumed, launch.exit, launch.note_file) {
         agent_pipe::send_open_file(id, file); // the running copy opens it
-    } else if !launch.resumed && set_event(&if launch.exit { exit_event(id) } else { new_note_event(id) }) && launch.exit && !first {
-        owned = wait_for_exit(&mutex);
+    } else if !launch.resumed && !first {
+        if launch.exit {
+            if !set_event(&exit_event(id)) {
+                return Err(ERROR_NOT_READY.into());
+            }
+            if !wait_for_exit(&mutex) {
+                return Err(ERROR_TIMEOUT.into());
+            }
+            owned = true;
+        } else {
+            set_event(&new_note_event(id));
+        }
     }
     if owned {
         unsafe {
@@ -136,12 +163,21 @@ fn exit_event(id: &str) -> String {
 
 /// This process is the one for its data folder; dropping it (last, on the same thread) lets another one start.
 pub struct Instance {
+    data_lock: Option<std::fs::File>,
     mutex: Handle,
     names: [String; 2],
     listening: Option<(Handle, std::thread::JoinHandle<()>)>,
 }
 
 impl Instance {
+    /// Also excludes aliases that resolve to distinct names, including across sessions.
+    pub fn lock_data(&mut self, directory: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(directory)?;
+        self.data_lock = Some(std::fs::OpenOptions::new().write(true).create(true).truncate(false)
+            .share_mode(0).open(directory.join(".opennote.lock"))?);
+        Ok(())
+    }
+
     /// Starts hearing other launches. The closures run on a thread of their own: post to the UI thread.
     pub fn listen(&mut self, new_note: impl Fn() + Send + 'static, exit: impl Fn() + Send + 'static) -> Result<()> {
         let event = |name: &str| unsafe { CreateEventW(None, false, false, &HSTRING::from(name)) }.map(Handle);
@@ -169,6 +205,7 @@ impl Drop for Instance {
             }
             let _ = thread.join();
         }
+        self.data_lock = None;
         unsafe {
             let _ = ReleaseMutex(self.mutex.0);
         }
@@ -248,6 +285,29 @@ mod tests {
         assert_eq!(d(&["x"]), None);
         assert_eq!(without_data_argument(&strings(&["a", "--data", "x", "b"])), ["a", "b"]);
         assert_eq!(without_data_argument(&strings(&["a", "--data"])), ["a"]);
+    }
+
+    #[test]
+    fn aliases_of_the_same_directory_signal_one_instance() {
+        let parent = crate::win32::temp_dir("instance-alias");
+        let store = parent.join("store");
+        let alias = parent.join("alias");
+        std::fs::create_dir(&store).unwrap();
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"])
+            .arg(&alias).arg(&store).output().unwrap().status.success());
+        let store_id = instance_id(&store.to_string_lossy());
+        let alias_id = instance_id(&alias.to_string_lossy());
+        assert_eq!(store_id, alias_id);
+        let mut first = start(&store_id, &Launch::default()).unwrap().unwrap();
+        first.lock_data(&store).unwrap();
+        assert!(start(&alias_id, &Launch::default()).unwrap().is_none());
+        let mut other = start(&format!("{store_id}-other"), &Launch::default()).unwrap().unwrap();
+        assert!(other.lock_data(&alias).is_err());
+        drop(first);
+        other.lock_data(&alias).unwrap();
+        drop(other);
+        std::fs::remove_dir(alias).unwrap();
+        std::fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]

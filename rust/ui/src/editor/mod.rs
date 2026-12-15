@@ -137,13 +137,23 @@ impl Editor {
 
     /// Shows stored text: markup, and a line of its own for each attachment, which `attach` makes from
     /// its path (None: the line shows as text). The undo history starts empty, the caret at the top.
-    pub fn load(&mut self, text: &str, mut attach: impl FnMut(&str) -> Option<Embed>) {
+    pub fn load(&mut self, text: &str, attach: impl FnMut(&str) -> Option<Embed>) {
+        self.loaded(Self::markup_lines(text, attach));
+    }
+
+    /// Reloads existing markup after an append, keeping pending insertions in the old text.
+    pub fn reload_markup(&mut self, text: &str, attach: impl FnMut(&str) -> Option<Embed>) {
+        self.cancel_composition();
+        self.doc.reload(Self::markup_lines(text, attach));
+        self.reset_after_load();
+    }
+
+    fn markup_lines(text: &str, mut attach: impl FnMut(&str) -> Option<Embed>) -> Vec<Line> {
         let lines = text.split('\n').map(|line| match image_store::image_line(line).and_then(&mut attach) {
             Some(embed) => Line::attachment(embed),
             None => Line::new(&inline_markup::parse(line.trim_end_matches('\r'))),
         });
-        let lines = lines.collect();
-        self.loaded(lines);
+        lines.collect()
     }
 
     /// The text as it is stored, lines separated by CRLF.
@@ -159,6 +169,10 @@ impl Editor {
 
     fn loaded(&mut self, lines: Vec<Line>) {
         self.doc.load(lines);
+        self.reset_after_load();
+    }
+
+    fn reset_after_load(&mut self) {
         self.seen_version = self.doc.version;
         self.scroll = Point::default();
         (self.behind, self.goal_x, self.pending, self.composing, self.hovered) = (false, None, None, None, None);
@@ -545,6 +559,37 @@ impl Editor {
         }
     }
 
+    pub fn paste_markup(&mut self, text: &str, attach: impl FnMut(&str) -> Option<Embed>) {
+        if self.read_only {
+            return;
+        }
+        self.cancel_composition();
+        let lines = Self::markup_lines(text, attach);
+        let sel = self.doc.sel;
+        self.doc.edit(false, |doc| {
+            let mut at = doc.clear(sel.start(), sel.end());
+            let mut needs_break = false;
+            for line in lines {
+                if let Some(embed) = line.embed {
+                    if needs_break && at.at == 0 {
+                        at = doc.split(at);
+                    }
+                    at = doc.insert_embed(at, embed);
+                    needs_break = false;
+                } else {
+                    if needs_break {
+                        at = doc.split(at);
+                    }
+                    at = doc.insert_spans(at, &line.spans());
+                    needs_break = true;
+                }
+            }
+            doc.sel = Selection::at(at);
+        });
+        self.pending = None;
+        self.edited();
+    }
+
     fn offered_spans(&self, data: &Data) -> Option<Vec<StyledSpan>> {
         if self.kind == Kind::Rich {
             if let Some(spans) = data.rtf().and_then(|r| rtf::read(&r)) {
@@ -573,6 +618,20 @@ impl Editor {
         out.rtf = Some(rtf::write(&lines, self.layout.look.text.fonts, self.layout.look.text.size));
         let embeds: Vec<_> = self.doc.embeds_in(a, b).collect();
         out.files = embeds.iter().filter_map(|e| e.borrow().file()).filter(|f| f.exists()).collect();
+        if !out.files.is_empty() && out.text.as_ref().is_some_and(|s| !s.trim().is_empty()) {
+            let markup = (a.line..=b.line).zip(&lines).map(|(i, spans)| {
+                let range = part(i);
+                if !range.is_empty() {
+                    if let Some(embed) = &self.doc.line(i).embed {
+                        if embed.borrow().file().is_some_and(|file| out.files.contains(&file)) {
+                            return embed.borrow().markup();
+                        }
+                    }
+                }
+                inline_markup::write(spans)
+            }).collect::<Vec<_>>().join("\r\n");
+            out.note_selection = Some(markup);
+        }
         if let ([file], [embed]) = (&out.files[..], &embeds[..]) {
             if embed.borrow().is_picture() && self.selected_text().trim().is_empty() {
                 out.picture = gfx::decode_file(file, 0).ok(); // without it the file alone still works

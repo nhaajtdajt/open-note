@@ -2,6 +2,7 @@
 //! formatting, the paper color and glass, the font, the mark and the pictures) so it opens again
 //! in Open Note as the same note, on this PC or another. Saving makes a copy; the note stays.
 
+use crate::guid::Guid;
 use crate::image_store::{self, image_line, is_video, is_voice, placeholder, referenced};
 use crate::inline_markup;
 use crate::json::{self, json_object, Json, JsonError, Reader, Token, Writer};
@@ -13,6 +14,8 @@ use crate::sys::{self, FileError};
 use crate::text::{byte_at, len16};
 use crate::ui;
 use std::fs;
+use std::io::Write;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 
 pub const EXTENSION: &str = ".onote";
@@ -130,11 +133,12 @@ pub fn from_onote(bytes: &[u8], mut save_picture: impl FnMut(&[u8], &str) -> Res
 /// Writes the file next to its final place first, then swaps it in, so a full disk can't
 /// destroy an earlier copy being replaced.
 pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".tmp");
-    let temp = Path::new(&temp);
-    sys::write_to_disk(temp, bytes).and_then(|()| sys::move_file(temp, path)).inspect_err(|_| {
-        let _ = fs::remove_file(temp);
+    let temp = path.with_file_name(format!(".opennote-{}.tmp", Guid::new().to_n()));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(&temp).map_err(|e| FileError::new(&e, &temp))?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    written.map_err(|e| FileError::new(&e, &temp)).and_then(|()| sys::move_file(&temp, path)).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
     })
 }
 

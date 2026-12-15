@@ -141,17 +141,16 @@ pub fn insert_files(m: &mut NoteManager, id: Guid, files: Vec<PathBuf>, drop_at:
         return;
     }
     let Some(w) = m.window(id).filter(|w| !w.editor.read_only) else { return };
-    if drop_at.is_none() {
-        w.editor.delete_selection();
-    }
-    let at = drop_at.unwrap_or_else(|| w.editor.selection().caret);
-    let mark = w.editor.add_mark(at, at);
+    w.editor.cancel_composition();
+    let sel = w.editor.selection();
+    let (start, end) = drop_at.map_or((sel.start(), sel.end()), |at| (at, at));
+    let mark = w.editor.add_mark(start, end);
     let win = w.win;
-    super::text_changed(m, id);
-    insert_next(m, id, win, files, mark);
+    let version = w.editor.document().version;
+    insert_next(m, id, win, files, mark, version);
 }
 
-fn insert_next(m: &mut NoteManager, id: Guid, win: WinId, mut files: VecDeque<PathBuf>, mark: u32) {
+fn insert_next(m: &mut NoteManager, id: Guid, win: WinId, mut files: VecDeque<PathBuf>, mark: u32, version: u64) {
     let Some(file) = files.pop_front() else { return drop_mark(m, id, win, mark) };
     let picture = pictures::is_picture_file(&file);
     if !picture && std::fs::metadata(&file).is_ok_and(|info| info.len() > 50_000_000) {
@@ -175,15 +174,15 @@ fn insert_next(m: &mut NoteManager, id: Guid, win: WinId, mut files: VecDeque<Pa
                 return;
             }
             let next = match result {
-                Some(Ok(path)) => insert_marked(m, id, win, mark, &path),
+                Some(Ok(path)) => insert_marked(m, id, win, mark, &path, Some(version)).zip(m.window(id).map(|w| w.editor.document().version)),
                 Some(Err(reason)) => {
                     show_notice(m, id, &t_with("Couldn't add the file: {0}", &[&reason]));
-                    Some(mark)
+                    Some((mark, version))
                 }
-                None => Some(mark),
+                None => Some((mark, version)),
             };
-            if let Some(next) = next {
-                insert_next(m, id, win, files, next);
+            if let Some((next, version)) = next {
+                insert_next(m, id, win, files, next, version);
             }
         });
     });
@@ -197,7 +196,11 @@ fn copy_file(images: &ImageStore, file: &Path) -> Result<String, String> {
     let path = images.new_path(&pictures::extension(file)).map_err(|e| e.message)?;
     let Some(full) = images.full_path(&path) else { return Err(path) };
     let part = full.with_extension(format!("{}.part", pictures::extension(file)));
-    let copy = std::fs::copy(file, &part).and_then(|_| std::fs::rename(&part, &full));
+    let mut input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(|e| e.to_string())?;
+    let copy = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+    drop(output);
+    let copy = copy.and_then(|()| std::fs::rename(&part, &full));
     if let Err(e) = copy {
         let _ = std::fs::remove_file(part);
         return Err(e.to_string());
@@ -211,12 +214,15 @@ fn drop_mark(m: &mut NoteManager, id: Guid, win: WinId, mark: u32) {
     }
 }
 
-fn insert_marked(m: &mut NoteManager, id: Guid, win: WinId, mark: u32, path: &str) -> Option<u32> {
+fn insert_marked(m: &mut NoteManager, id: Guid, win: WinId, mark: u32, path: &str, replace_version: Option<u64>) -> Option<u32> {
     let w = m.window(id).filter(|w| w.win == win)?;
-    let at = w.editor.mark(mark).map(|(at, _)| at);
+    w.editor.cancel_composition();
+    let range = w.editor.mark(mark);
     w.editor.drop_mark(mark);
-    let at = at?;
-    pictures::insert(m, id, path, Some(at));
+    let (start, end) = range?;
+    let replace = replace_version == Some(w.editor.document().version);
+    w.editor.select(start, if replace { end } else { start });
+    pictures::insert(m, id, path, None);
     super::text_changed(m, id);
     let w = m.window(id)?;
     let next = w.editor.selection().caret;
@@ -251,14 +257,16 @@ pub fn toggle_recording(app: &mut App, id: Guid) {
     if w.editor.read_only {
         return;
     }
+    w.editor.cancel_composition();
     stop_media(w);
     app.speech.stop();
     let start = m.images.new_path("wav").map_err(|e| e.message).and_then(|path| {
         let full = m.images.full_path(&path).ok_or_else(|| path.clone())?;
-        match VoiceRecorder::start(&full) {
+        let pending = full.with_extension("wav.recording");
+        match VoiceRecorder::start(&pending) {
             Ok(recorder) => Ok((recorder, path)),
             Err(e) => {
-                let _ = std::fs::remove_file(full);
+                let _ = std::fs::remove_file(pending);
                 Err(record_problem(&e))
             }
         }
@@ -312,27 +320,37 @@ pub fn finish_recording(m: &mut NoteManager, id: Guid, keep: bool) {
     }
     w.media.cancel.press = Press::default();
     w.media.done = Press::default();
+    w.editor.cancel_composition();
     win.invalidate();
     let (length, failed) = recorder.finish();
-    let locked = w.editor.read_only;
-    let inserted = if keep && length >= Duration::from_millis(300) {
-        w.editor.read_only = false; // committing a recording already made is a programmatic edit
-        let inserted = insert_marked(m, id, win, mark, &path).is_some_and(|next| {
-            drop_mark(m, id, win, next);
-            true
-        });
-        if let Some(w) = m.window(id) {
-            w.editor.read_only = locked;
+    let Some(file) = m.images.full_path(&path) else { return };
+    let pending = file.with_extension("wav.recording");
+    if keep && length >= Duration::from_millis(300) {
+        match std::fs::rename(&pending, &file) {
+            Ok(()) => {
+                let Some(w) = m.window(id) else { return };
+                let locked = w.editor.read_only;
+                w.editor.read_only = false;
+                if w.editor.mark(mark).is_none() {
+                    let at = w.editor.document().end();
+                    w.editor.select(at, at);
+                    pictures::insert(m, id, &path, None);
+                    super::text_changed(m, id);
+                } else if let Some(next) = insert_marked(m, id, win, mark, &path, None) {
+                    drop_mark(m, id, win, next);
+                }
+                if let Some(w) = m.window(id) {
+                    w.editor.read_only = locked;
+                }
+            }
+            Err(error) => {
+                drop_mark(m, id, win, mark);
+                show_notice(m, id, &t_with("Couldn't add the file: {0}", &[&error.to_string()]));
+            }
         }
-        inserted
     } else {
-        false
-    };
-    if !inserted {
         drop_mark(m, id, win, mark);
-        if let Some(file) = m.images.full_path(&path) {
-            let _ = std::fs::remove_file(file);
-        }
+        let _ = std::fs::remove_file(pending);
     }
     if let Some(error) = failed {
         show_notice(m, id, &t_with("The recording stopped: {0}", &[&record_problem(&error)]));
@@ -342,6 +360,59 @@ pub fn finish_recording(m: &mut NoteManager, id: Guid, keep: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_file_copy_keeps_the_original_selection() {
+        use crate::note_manager::NewNote;
+        use opennote_ui::run;
+        use std::time::Instant;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn SetErrorMode(mode: u32) -> u32; }
+        unsafe { SetErrorMode(0x8003); }
+        let data = std::env::temp_dir().join(format!("failed-attachment-{}", Guid::new().to_n()));
+        run::install(App::scripted(data.clone()));
+        let id = run::with(|app: &mut App| {
+            let id = app.notes.create_note(NewNote { text: "keep me".into(), activate: false, ..Default::default() });
+            app.notes.window(id).unwrap().editor.select_all();
+            insert_files(&mut app.notes, id, vec![data.join("missing.mp4")], None);
+            id
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            run::pump();
+            let finished = run::with(|app: &mut App| {
+                let w = app.notes.window(id).unwrap();
+                assert_eq!(w.editor.selected_text(), "keep me");
+                w.notice.is_some()
+            });
+            if finished {
+                break;
+            }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        run::with(|app: &mut App| app.notes.shutdown());
+        run::pump();
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn copied_media_is_writable_and_contains_the_source_bytes() {
+        let data = std::env::temp_dir().join(format!("copied-media-{}", Guid::new().to_n()));
+        std::fs::create_dir(&data).unwrap();
+        let source = data.join("source.mp4");
+        std::fs::write(&source, b"test video bytes").unwrap();
+        let mut permissions = source.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&source, permissions).unwrap();
+        let images = ImageStore::new(&data);
+        let path = images.full_path(&copy_file(&images, &source).unwrap()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"test video bytes");
+        assert!(!path.metadata().unwrap().permissions().readonly());
+        assert_eq!(images.delete_unreferenced([], &[]), 1);
+        std::fs::remove_dir_all(data).unwrap();
+    }
 
     #[test]
     fn elapsed_time_matches_the_recording_bar() {

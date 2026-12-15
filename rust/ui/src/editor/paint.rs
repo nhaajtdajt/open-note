@@ -92,7 +92,7 @@ impl Editor {
             return self.paint_caret(c, r, self.typing_style().italic);
         }
         let phase = (time::now() - self.caret_since) / half as f64;
-        if phase as u64 % 2 == 0 {
+        if (phase as u64).is_multiple_of(2) {
             self.paint_caret(c, r, self.typing_style().italic);
         }
         let (win, part) = (self.win, self.on_window(r).inset(-6.0));

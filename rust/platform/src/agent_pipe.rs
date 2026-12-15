@@ -21,6 +21,7 @@ use crate::single_instance::{is_running, Handle};
 
 /// First word of the request a second launch sends to open a note file (not an opennote-ai command).
 const OPEN_FILE_REQUEST: &str = "--open-file";
+const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
 fn pipe_name(instance_id: &str) -> HSTRING {
     HSTRING::from(format!(r"\\.\pipe\OpenNote-agent-{instance_id}"))
@@ -51,10 +52,15 @@ pub struct AgentServer {
 impl AgentServer {
     /// `run` is called on the pipe's own thread: have the UI thread do the work, and wait for its answer.
     pub fn start(instance_id: &str, run: impl Fn(Command) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
-        AgentServer::start_with(instance_id, Duration::from_secs(30), run)
+        Self::start_deadlined(instance_id, move |command, _| run(command))
     }
 
-    fn start_with(instance_id: &str, deadline: Duration, run: impl Fn(Command) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
+    /// Passes the connection's remaining time through to the command handler.
+    pub fn start_deadlined(instance_id: &str, run: impl Fn(Command, Instant) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
+        Self::start_with(instance_id, Duration::from_secs(30), run)
+    }
+
+    fn start_with(instance_id: &str, deadline: Duration, run: impl Fn(Command, Instant) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
         let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None)? }));
         let (name, stopped) = (pipe_name(instance_id), stop.clone());
         std::thread::spawn(move || {
@@ -79,7 +85,7 @@ impl Drop for AgentServer {
 
 /// One pipe, reused for every command: making a new one while the command still holds the old one
 /// fails, and left the app deaf for half a second after each command.
-fn listen(name: &HSTRING, stop: &Handle, deadline: Duration, run: &impl Fn(Command) -> Reply) -> io::Result<()> {
+fn listen(name: &HSTRING, stop: &Handle, deadline: Duration, run: &impl Fn(Command, Instant) -> Reply) -> io::Result<()> {
     let pipe = Pipe { handle: create_pipe(name)?, stop };
     loop {
         pipe.io(None, |ov| unsafe { ConnectNamedPipe(pipe.handle.0, Some(ov)) })?;
@@ -89,17 +95,9 @@ fn listen(name: &HSTRING, stop: &Handle, deadline: Duration, run: &impl Fn(Comma
     }
 }
 
-fn serve(pipe: &Pipe, deadline: Instant, run: &impl Fn(Command) -> Reply) -> io::Result<()> {
-    let mut line = Vec::new();
-    let mut buffer = [0u8; 4096];
-    while !line.contains(&b'\n') {
-        let n = pipe.read(&mut buffer, deadline)?;
-        if n == 0 {
-            break;
-        }
-        line.extend_from_slice(&buffer[..n]);
-    }
-    let reply = run(parse_request(&line)?);
+fn serve(pipe: &Pipe, deadline: Instant, run: &impl Fn(Command, Instant) -> Reply) -> io::Result<()> {
+    let line = read_request(|buffer| pipe.read(buffer, deadline))?;
+    let reply = run(parse_request(&line)?, deadline);
     let answer = format!("{}\n", json!({ "Code": reply.code, "Output": reply.output }));
     let mut rest = answer.as_bytes();
     while !rest.is_empty() {
@@ -108,12 +106,30 @@ fn serve(pipe: &Pipe, deadline: Instant, run: &impl Fn(Command) -> Reply) -> io:
     }
     // Wait until the command has read the answer and hung up (closing first would drop the answer),
     // but only until the deadline: a client that never reads can't keep the pipe from the next one.
+    let mut buffer = [0u8; 4096];
     loop {
         match pipe.read(&mut buffer, deadline) {
             Ok(0) => return Ok(()),
             Ok(_) => {}
             Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => return Err(e),
             Err(_) => return Ok(()), // the command hung up: done
+        }
+    }
+}
+
+fn read_request(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = read(&mut buffer)?;
+        let end = buffer[..n].iter().position(|&b| b == b'\n');
+        let count = end.unwrap_or(n);
+        if line.len() + count > MAX_REQUEST_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Open Note request is too large."));
+        }
+        line.extend_from_slice(&buffer[..count]);
+        if n == 0 || end.is_some() {
+            return Ok(line);
         }
     }
 }
@@ -171,9 +187,9 @@ impl Pipe<'_> {
 /// Like .NET's PipeOptions.CurrentUserOnly: owned by this user, who is the only one allowed in.
 fn create_pipe(name: &HSTRING) -> io::Result<Handle> {
     unsafe {
-        let owner = token_owner()?;
+        let user = token_user()?;
         let mut sid = PWSTR::null();
-        ConvertSidToStringSidW(owner.sid(), &mut sid)?;
+        ConvertSidToStringSidW(user.sid(), &mut sid)?;
         let text = sid.to_string().unwrap_or_default();
         LocalFree(Some(HLOCAL(sid.0 as _)));
         let mut security = PSECURITY_DESCRIPTOR::default();
@@ -197,24 +213,24 @@ fn create_pipe(name: &HSTRING) -> io::Result<Handle> {
     }
 }
 
-/// Who owns what this process makes (for an elevated process: Administrators).
-struct TokenOwner(Vec<usize>); // usize: aligned for the pointer in front
+/// The individual account, even when the token's default owner is a group.
+struct TokenUser(Vec<usize>); // usize: aligned for the pointer in front
 
-impl TokenOwner {
+impl TokenUser {
     fn sid(&self) -> PSID {
-        unsafe { (*(self.0.as_ptr() as *const TOKEN_OWNER)).Owner }
+        unsafe { (*(self.0.as_ptr() as *const TOKEN_USER)).User.Sid }
     }
 }
 
-fn token_owner() -> windows::core::Result<TokenOwner> {
+fn token_user() -> windows::core::Result<TokenUser> {
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
         let token = Handle(token);
         let mut buffer = vec![0usize; 32]; // the pointer and the longest SID take 76 bytes
         let mut used = 0;
-        GetTokenInformation(token.0, windows::Win32::Security::TokenOwner, Some(buffer.as_mut_ptr() as _), size_of_val(&buffer[..]) as u32, &mut used)?;
-        Ok(TokenOwner(buffer))
+        GetTokenInformation(token.0, windows::Win32::Security::TokenUser, Some(buffer.as_mut_ptr() as _), size_of_val(&buffer[..]) as u32, &mut used)?;
+        Ok(TokenUser(buffer))
     }
 }
 
@@ -264,7 +280,10 @@ fn read_stdin_values(args: &[String]) -> Result<Vec<String>, String> {
     for i in 1..result.len() {
         if matches!(result[i - 1].as_str(), "--text" | "--set") && result[i] == "-" {
             let mut bytes = Vec::new();
-            io::stdin().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            io::stdin().take(MAX_REQUEST_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if bytes.len() > MAX_REQUEST_BYTES {
+                return Err("Open Note request is too large.".into());
+            }
             result[i] = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).into_owned();
         }
     }
@@ -332,11 +351,12 @@ fn try_connect(instance_id: &str, timeout: Duration) -> io::Result<Option<File>>
 }
 
 fn owned_by_this_user(pipe: &File) -> io::Result<bool> {
+    let user = token_user()?;
     unsafe {
         let mut owner = PSID::default();
         let mut security = PSECURITY_DESCRIPTOR::default();
         GetSecurityInfo(HANDLE(pipe.as_raw_handle()), SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, Some(&mut owner), None, None, None, Some(&mut security)).ok()?;
-        let same = EqualSid(owner, token_owner()?.sid()).is_ok();
+        let same = EqualSid(owner, user.sid()).is_ok();
         LocalFree(Some(HLOCAL(security.0)));
         Ok(same)
     }
@@ -364,6 +384,14 @@ mod tests {
     }
 
     #[test]
+    fn request_reader_stops_at_newline_and_rejects_oversized_input() {
+        let mut short = &b"command\nunused"[..];
+        assert_eq!(read_request(|buffer| short.read(buffer)).unwrap(), b"command");
+        let mut large = io::repeat(b'x').take(MAX_REQUEST_BYTES as u64 + 1);
+        assert_eq!(read_request(|buffer| large.read(buffer)).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
     fn requests_as_the_c_sharp_command_writes_them() {
         let run = |args: &[&str], cwd: &str| Command::Run { args: args.iter().map(|s| s.to_string()).collect(), cwd: cwd.into() };
         assert_eq!(parse_request(br#"{"Args":["new","T\u00ean \uD83D\uDE00"],"Cwd":"C:\\x"}"#).unwrap(), run(&["new", "Tên 😀"], r"C:\x"));
@@ -371,6 +399,27 @@ mod tests {
         assert_eq!(parse_request(b"{\"Args\":null,\"Cwd\":null}\n").unwrap(), run(&[], ""));
         assert_eq!(parse_request(b"null").unwrap(), run(&[], ""));
         assert!(parse_request(b"").is_err() && parse_request(b"{oops").is_err() && parse_request(br#"{"Args":[1]}"#).is_err());
+    }
+
+    #[test]
+    fn the_pipe_acl_names_the_token_user() {
+        let user = token_user().unwrap();
+        let pipe = create_pipe(&pipe_name(&id("owner"))).unwrap();
+        let mut owner = PSID::default();
+        let mut acl = std::ptr::null_mut();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            GetSecurityInfo(pipe.0, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                Some(&mut owner), None, Some(&mut acl), None, Some(&mut descriptor)).ok().unwrap();
+            let mut ace = std::ptr::null_mut();
+            let found = !acl.is_null() && (*acl).AceCount == 1 && GetAce(acl, 0, &mut ace).is_ok();
+            let correct = found && EqualSid(owner, user.sid()).is_ok() && {
+                let access = ace.cast::<ACCESS_ALLOWED_ACE>();
+                EqualSid(PSID((&raw const (*access).SidStart).cast_mut().cast()), user.sid()).is_ok()
+            };
+            LocalFree(Some(HLOCAL(descriptor.0)));
+            assert!(correct);
+        }
     }
 
     #[test]
@@ -391,7 +440,7 @@ mod tests {
     #[test]
     fn a_silent_or_broken_client_does_not_block_the_next() {
         let id = id("silent");
-        let _server = AgentServer::start_with(&id, Duration::from_millis(300), echo).unwrap();
+        let _server = AgentServer::start_with(&id, Duration::from_millis(300), |command, _| echo(command)).unwrap();
         let silent = try_connect(&id, Duration::from_secs(5)).unwrap().unwrap();
         assert!(send_open_file(&id, "x"), "answered after the silent one's time was up");
         drop(silent);

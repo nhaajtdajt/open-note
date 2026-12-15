@@ -44,7 +44,7 @@ pub fn write(lines: &[Vec<StyledSpan>], font: &str, size: f32) -> String {
             out += "}";
         }
     }
-    out + "}"
+    out + "\\par}"
 }
 
 #[derive(Clone, Copy, Default)]

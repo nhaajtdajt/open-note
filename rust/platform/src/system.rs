@@ -115,17 +115,13 @@ pub(crate) fn shell_execute(file: &OsStr, arguments: &str) -> Result<()> {
 
 // ---------- The end of the session ----------
 
-/// Runs `ending` when Windows asks whether the session may end, before Windows gets its answer
-/// (always yes): save there, call `leave_resume_helper`, and quit the app's loop.
+/// Answers Windows' shutdown query after asking the app to save.
 pub struct SessionEnd(#[allow(dead_code)] HiddenWindow); // kept for its window
 
 impl SessionEnd {
-    pub fn watch(ending: impl Fn() + 'static) -> Result<SessionEnd> {
+    pub fn watch(ending: impl Fn() -> bool + 'static) -> Result<SessionEnd> {
         Ok(SessionEnd(HiddenWindow::new("OpenNoteSession", None, move |_, msg, _, _| {
-            (msg == WM_QUERYENDSESSION).then(|| {
-                ending();
-                LRESULT(1)
-            })
+            (msg == WM_QUERYENDSESSION).then(|| LRESULT(isize::from(ending())))
         })?))
     }
 }
@@ -170,9 +166,16 @@ mod tests {
     fn the_end_of_the_session_is_heard_before_windows_gets_its_yes() {
         let heard = Rc::new(Cell::new(false));
         let h = heard.clone();
-        let watch = SessionEnd::watch(move || h.set(true)).unwrap();
+        let watch = SessionEnd::watch(move || { h.set(true); true }).unwrap();
         let answer = unsafe { SendMessageW(watch.0.hwnd, WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
         assert!(heard.get() && answer.0 == 1);
+    }
+
+    #[test]
+    fn the_session_query_can_be_rejected_when_the_save_cannot_run() {
+        let watch = SessionEnd::watch(|| false).unwrap();
+        let answer = unsafe { SendMessageW(watch.0.hwnd, WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
+        assert_eq!(answer.0, 0);
     }
 
     #[test]

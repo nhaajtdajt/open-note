@@ -38,23 +38,18 @@ fn problem(e: &io::Error) -> &'static str {
 
 impl<A: Application> VoiceView<A> {
     pub fn new(file: File, host: Host<A>) -> Self {
-        let wave = Live::new(Wave::default());
-        match std::fs::File::open(&file.full) {
-            Ok(mut reader) => {
-                let id = wave.id;
-                std::thread::spawn(move || {
-                    let result = wave_file::read_waveform(&mut reader, 96);
-                    host.deliver(id, result, |wave: &mut Wave, result| {
-                        match result {
-                            Ok((length, bars)) => (wave.length, wave.bars) = (length, bars),
-                            Err(e) => wave.problem = Some(problem(&e)),
-                        }
-                        false
-                    });
-                });
-            }
-            Err(e) => wave.state.borrow_mut().problem = Some(problem(&e)),
-        }
+        let mut wave = Live::new(Wave::default());
+        let path = file.full.clone();
+        wave.queue_preview(move |id| {
+            let result = std::fs::File::open(path).and_then(|mut reader| wave_file::read_waveform(&mut reader, 96));
+            host.deliver(id, result, |wave: &mut Wave, result| {
+                match result {
+                    Ok((length, bars)) => (wave.length, wave.bars) = (length, bars),
+                    Err(e) => wave.problem = Some(problem(&e)),
+                }
+                false
+            });
+        });
         Self { file, wave, speed: 0, seeking: false, playback: Playback::new(host, false) }
     }
 }

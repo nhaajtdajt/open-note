@@ -373,6 +373,7 @@ struct Change {
     before: Selection,
     /// An attachment was taken out: the history starts again from here.
     forget: bool,
+    preview: bool,
 }
 
 pub struct Document {
@@ -421,6 +422,14 @@ impl Document {
         if !lines.is_empty() {
             self.lines = lines;
         }
+    }
+
+    pub(super) fn reload(&mut self, lines: Vec<Line>) {
+        let marks = std::mem::take(&mut self.marks);
+        let next_mark = self.next_mark;
+        self.load(lines);
+        self.marks = marks.into_iter().map(|m| Mark { start: self.clamp(m.start), end: self.clamp(m.end), ..m }).collect();
+        self.next_mark = next_mark;
     }
 
     pub fn line(&self, i: usize) -> &Line {
@@ -477,7 +486,7 @@ impl Document {
     /// Everything `f` changes is one undo step. With `typing` it joins the typing just before it.
     pub fn edit<R>(&mut self, typing: bool, f: impl FnOnce(&mut Self) -> R) -> R {
         if self.change.depth == 0 {
-            self.change = Change { depth: 0, typing, step: None, before: self.sel, forget: false };
+            self.change = Change { typing, before: self.sel, ..Default::default() };
             if typing && self.typing {
                 self.change.step = self.undo.pop();
             }
@@ -511,7 +520,7 @@ impl Document {
     /// Show an IME's provisional text without changing the undo or redo history.
     pub(super) fn preview(&mut self, f: impl FnOnce(&mut Self)) -> Preview {
         let marks = self.marks.clone();
-        self.change = Change { depth: 1, before: self.sel, ..Default::default() };
+        self.change = Change { depth: 1, before: self.sel, preview: true, ..Default::default() };
         f(self);
         let change = std::mem::take(&mut self.change);
         let step = change.step.expect("a preview inserts text");
@@ -695,15 +704,25 @@ impl Document {
             let Some(embed) = self.lines[i].embed.as_ref().filter(|_| inside) else {
                 continue;
             };
-            embed.borrow_mut().stop();
-            self.change.forget = true;
-            self.change.step = None;
-            self.version += 1;
-            if self.lines.len() == 1 {
-                self.lines[0] = Line::default();
-                return (Pos::default(), Pos::default());
+            if self.change.preview {
+                self.touch(i, 1);
+                let only = self.lines.len() == 1;
+                let replacement = if only { vec![Line::default()] } else { vec![] };
+                self.splice(i..i + 1, replacement);
+                if only {
+                    return (Pos::default(), Pos::default());
+                }
+            } else {
+                embed.borrow_mut().stop();
+                self.change.forget = true;
+                self.change.step = None;
+                self.version += 1;
+                if self.lines.len() == 1 {
+                    self.lines[0] = Line::default();
+                    return (Pos::default(), Pos::default());
+                }
+                self.lines.remove(i);
             }
-            self.lines.remove(i);
             // The end falls back to the line before; the start goes on to the line after, if any.
             let (before, after) = (i.checked_sub(1).map(|p| Pos::new(p, self.lines[p].len())), Pos::new(i, 0));
             let after = if i < self.lines.len() { after } else { before.expect("another line") };

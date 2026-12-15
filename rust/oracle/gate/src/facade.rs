@@ -286,7 +286,7 @@ fn load(json: &str) -> Option<StoreData> {
     let dir = Folder::new();
     let mut store = NoteStore::new(&dir.0);
     std::fs::write(store.file_path(), json).unwrap();
-    let data = store.load().unwrap();
+    let data = store.load().ok()?;
     store.loaded_cleanly.then_some(data)
 }
 

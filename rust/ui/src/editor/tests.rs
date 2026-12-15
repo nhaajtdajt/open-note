@@ -41,6 +41,46 @@ fn with_picture() -> Editor {
     e
 }
 
+#[test]
+fn appending_markup_preserves_insertion_marks() {
+    let mut e = editor(&["before", ""]);
+    let at = Pos::new(0, 3);
+    let selection_end = Pos::new(0, 6);
+    let mark = e.add_mark(at, at);
+    let range = e.add_mark(at, selection_end);
+    e.reload_markup("before\r\nfrom agent", |_| None);
+    assert_eq!(e.mark(mark), Some((at, at)));
+    assert_eq!(e.mark(range), Some((at, selection_end)));
+}
+
+#[test]
+fn pasting_note_markup_keeps_caption_and_attachment_in_order() {
+    let mut e = editor(&[""]);
+    let path = "images/0123456789abcdef0123456789abcdef.png";
+    e.paste_markup(&format!("**before**\r\n![image]({path})\r\nafter"), |_| {
+        Some(Rc::new(RefCell::new(Picture(Size::new(50.0, 30.0)))))
+    });
+    assert_eq!(e.markup(), "**before**\r\n![image](x)\r\nafter");
+}
+
+#[test]
+fn cancelling_ime_restores_the_selected_attachment() {
+    let mut e = with_picture();
+    for (a, b) in [(Pos::new(1, 0), Pos::new(1, 1)), (Pos::new(0, 1), Pos::new(2, 2))] {
+        e.select(a, b);
+        let before = e.markup();
+        e.event(&Event::Ime(Ime::Compose { text: "仮".into(), caret: 1 }));
+        assert!(!e.take_changed());
+        e.event(&Event::Ime(Ime::End));
+        assert_eq!(e.markup(), before);
+        assert_eq!((e.selection().start(), e.selection().end()), (a, b));
+    }
+    e.event(&Event::Ime(Ime::Compose { text: "仮".into(), caret: 1 }));
+    e.event(&Event::Ime(Ime::Commit("確".into())));
+    assert!(!e.markup().contains("![image]"));
+    assert!(e.markup().contains('確'));
+}
+
 fn press(e: &mut Editor, key: Key, mods: Mods) {
     e.event(&Event::KeyDown { key, mods, repeat: false });
 }
@@ -592,4 +632,24 @@ fn a_long_text_scrolls_and_narrows_for_its_bar() {
     e.load("short", |_| None);
     e.refresh();
     assert_eq!((e.view.w, e.bar.view), (383.0, 0.0));
+}
+
+#[test]
+fn copying_through_the_start_of_next_line_keeps_the_break_on_paste() {
+    let mut source = editor(&["**caption**", "next"]);
+    source.select(Pos::new(0, 0), Pos::new(1, 0));
+    let mut target = editor(&["destination"]);
+    target.paste(&source.copied().offered());
+    assert_eq!(target.markup(), "**caption**\r\ndestination");
+}
+
+#[test]
+fn a_taller_attachment_moves_the_text_below_it() {
+    let mut e = editor(&[]);
+    let video = Rc::new(RefCell::new(Picture(Size::new(100.0, 56.0))));
+    e.load("![video](videos/0123456789abcdef0123456789abcdef.mp4)\r\nparagraph", |_| Some(video.clone()));
+    let before = e.content_height();
+    video.borrow_mut().0.h = 156.0;
+    e.attachment_resized();
+    assert!((e.content_height() - before - 100.0).abs() < 2.0);
 }

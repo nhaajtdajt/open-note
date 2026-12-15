@@ -27,6 +27,10 @@ fn png_format() -> u16 {
     unsafe { RegisterClipboardFormatW(w!("PNG")) as u16 }
 }
 
+fn note_selection_format() -> u16 {
+    unsafe { RegisterClipboardFormatW(w!("Open Note mixed selection")) as u16 }
+}
+
 fn wanted(format: u16, medium: TYMED) -> FORMATETC {
     FORMATETC { cfFormat: format, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: medium.0 as u32 }
 }
@@ -132,6 +136,11 @@ impl Data {
         self.bytes(rtf_format())
     }
 
+    pub fn note_selection(&self) -> Option<String> {
+        let bytes = self.bytes(note_selection_format())?;
+        String::from_utf8(bytes.into_iter().take_while(|&b| b != 0).collect()).ok()
+    }
+
     /// Files copied or dragged in Explorer.
     pub fn files(&self) -> Vec<PathBuf> {
         self.medium(CF_HDROP.0, TYMED_HGLOBAL, |m| unsafe {
@@ -194,6 +203,7 @@ pub struct DataOut {
     pub rtf: Option<String>,
     pub files: Vec<PathBuf>,
     pub picture: Option<Pixels>,
+    pub note_selection: Option<String>,
 }
 
 impl DataOut {
@@ -213,6 +223,9 @@ impl DataOut {
         }
         if let Some(text) = &self.text {
             all.push((CF_UNICODETEXT.0, wide(text)));
+        }
+        if let Some(selection) = &self.note_selection {
+            all.push((note_selection_format(), selection.bytes().chain([0]).collect()));
         }
         if !self.files.is_empty() {
             let start = size_of::<DROPFILES>() as u32;
@@ -303,6 +316,11 @@ impl IDataObject_Impl for Offered_Impl {
         unsafe {
             let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
             let to = GlobalLock(memory) as *mut u8;
+            if to.is_null() {
+                let error = windows::core::Error::from_thread();
+                let _ = GlobalFree(Some(memory));
+                return Err(error);
+            }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
             let _ = GlobalUnlock(memory);
             Ok(STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: memory }, ..Default::default() })
@@ -427,6 +445,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clipboard_lock_failure_returns_an_error() {
+        let format = wanted(CF_UNICODETEXT.0, TYMED_HGLOBAL);
+        let data: IDataObject = Offered { formats: vec![(format.cfFormat, vec![])] }.into();
+        assert!(unsafe { data.GetData(&format) }.is_err());
+    }
+
+    #[test]
     fn everything_offered_can_be_read_back() {
         let picture = Pixels { w: 2, h: 1, data: vec![1, 2, 3, 255, 0, 0, 0, 0] };
         let out = DataOut {
@@ -434,6 +459,7 @@ mod tests {
             rtf: Some("{\\rtf1 x}".into()),
             files: vec!["C:\\a b\\ảnh.png".into(), "D:\\v.mp4".into()],
             picture: Some(picture.clone()),
+            note_selection: Some("note text with an attachment".into()),
         };
         let data = out.offered();
         assert!(data.has_text());
@@ -442,6 +468,7 @@ mod tests {
         assert_eq!(data.text(), out.text);
         assert_eq!(data.rtf().unwrap()[..9], *b"{\\rtf1 x}");
         assert_eq!(data.files(), out.files);
+        assert_eq!(data.note_selection(), out.note_selection);
         assert_eq!(crate::gfx::decode(&data.png().unwrap(), 0).unwrap().data, picture.data);
         assert_eq!(DataOut::text("x").offered().files(), Vec::<PathBuf>::new());
         assert_eq!(dib(&picture)[40..], [1, 2, 3, 255, 255, 255, 255, 255]);

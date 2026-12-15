@@ -154,6 +154,10 @@ struct Context {
     buffer: UnsafeCell<[u8; BUFFER]>,
 }
 
+// The callback only uses the sender. The request thread reads the buffer after receiving
+// READ_COMPLETE, and Windows owns its write access until that notification.
+unsafe impl Sync for Context {}
+
 unsafe extern "system" fn on_status(_: *mut c_void, context: usize, status: u32, _: *mut c_void, length: u32) {
     let context = context as *const Context;
     if context.is_null() {

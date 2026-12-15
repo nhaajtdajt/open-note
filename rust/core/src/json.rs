@@ -233,9 +233,7 @@ impl<'a> Reader<'a> {
         let rest = &self.bytes[self.at..];
         let same = rest.iter().zip(word.as_bytes()).take_while(|(a, b)| a == b).count();
         if same < word.len() {
-            // The whole rest of the text is in the message: that is what .NET says.
-            let rest = String::from_utf8_lossy(rest);
-            return self.fail(self.at + same, format!("'{rest}' is an invalid JSON literal. Expected the literal '{word}'."));
+            return self.fail(self.at + same, format!("Invalid JSON literal. Expected the literal '{word}'."));
         }
         self.at += same;
         Ok(token)

@@ -11,6 +11,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+type ChooseSuggestion = dyn Fn(&mut App, &str);
+
 const TEXT: TextStyle = TextStyle::new(UI_TEXT, 13.0).display();
 const SMALL: TextStyle = TextStyle::new(UI_TEXT, 11.5).display();
 const DETAIL: TextStyle = TextStyle::new(UI_TEXT, 12.0).display();
@@ -25,7 +27,7 @@ thread_local! {
 /// What the popup tells its note. Each is called with the app, outside any other call into the panel.
 pub struct Actions {
     /// One of the two versions was picked (the note decides whether the popup closes).
-    pub chosen: Box<dyn Fn(&mut App, &str)>,
+    pub chosen: Box<ChooseSuggestion>,
     pub retry: Box<dyn Fn(&mut App)>,
     /// The popup is gone (a click elsewhere, Esc, the x, or `WinId::destroy`).
     pub closed: Box<dyn Fn(&mut App)>,

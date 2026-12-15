@@ -207,7 +207,11 @@ fn encode_png(source: &IWICBitmapSource) -> Result<Vec<u8>> {
             let mut end = 0;
             stream.Seek(0, windows::Win32::System::Com::STREAM_SEEK_END, Some(&mut end))?;
             let memory = GetHGlobalFromStream(&stream)?;
-            let bytes = std::slice::from_raw_parts(GlobalLock(memory) as *const u8, end as usize).to_vec();
+            let from = GlobalLock(memory) as *const u8;
+            if from.is_null() {
+                return Err(windows::core::Error::from_thread());
+            }
+            let bytes = std::slice::from_raw_parts(from, end as usize).to_vec();
             let _ = GlobalUnlock(memory);
             Ok(bytes)
     }

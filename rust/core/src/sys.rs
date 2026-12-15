@@ -218,8 +218,17 @@ pub(crate) fn move_file(source: &Path, destination: &Path) -> Result<(), FileErr
 /// `File.Replace(source, destination, backup, ignoreMetadataErrors: true)`.
 pub(crate) fn replace_file(source: &Path, destination: &Path, backup: &Path) -> Result<(), FileError> {
     const REPLACEFILE_IGNORE_MERGE_ERRORS: u32 = 0x2;
-    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
-    let (source, destination, backup) = (wide(source), wide(destination), wide(backup));
+    let wide = |path: &Path| -> Result<Vec<u16>, FileError> {
+        let units = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let raw = units(path);
+        if raw.len() <= 260 {
+            return Ok(raw);
+        }
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let resolved = fs::canonicalize(parent).map_err(|e| FileError::new(&e, parent))?;
+        Ok(units(&resolved.join(path.file_name().unwrap_or_default())))
+    };
+    let (source, destination, backup) = (wide(source)?, wide(destination)?, wide(backup)?);
     // SAFETY: three null-terminated paths that live through the call.
     let ok =
         unsafe { ReplaceFileW(destination.as_ptr(), source.as_ptr(), backup.as_ptr(), REPLACEFILE_IGNORE_MERGE_ERRORS, null(), null()) };
