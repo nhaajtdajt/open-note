@@ -33,8 +33,20 @@ impl Editor {
     pub fn event(&mut self, e: &Event) -> Reply {
         self.refresh();
         match e {
-            Event::KeyDown { key, mods, .. } if self.focused => return self.key(*key, *mods),
-            Event::Char(c) if self.focused => self.type_text(c.encode_utf8(&mut [0; 4])),
+            Event::KeyDown { key, mods, .. } if self.focused => {
+                if !matches!(*key, Key::CTRL | Key::SHIFT) {
+                    self.cancel_composition();
+                }
+                return self.key(*key, *mods);
+            }
+            Event::Char(c) if self.focused => {
+                self.cancel_composition();
+                if *c == '\u{8}' {
+                    self.backspace(false);
+                } else {
+                    self.type_text(c.encode_utf8(&mut [0; 4]));
+                }
+            }
             Event::Ime(ime) if self.focused => self.ime(ime),
             Event::MouseMove { at, mods } => return self.mouse_move(*at, *mods),
             Event::MouseDown { at, button: Button::Left, clicks, mods } => return self.mouse_down(*at, *clicks, *mods),
@@ -47,7 +59,10 @@ impl Editor {
                 self.set_scroll(self.scroll.offset(48.0 * notches, 0.0));
             }
             Event::DragOver { data, at, mods } => return self.drag_over(data, *at, *mods),
-            Event::Drop { data, at, mods } => return self.drop(data, *at, *mods),
+            Event::Drop { data, at, mods } => {
+                self.cancel_composition();
+                return self.drop(data, *at, *mods);
+            }
             _ => {
                 self.notice(e);
                 return Reply::Ignored;
@@ -68,6 +83,9 @@ impl Editor {
                 self.hover(None, Point::default());
             }
             Event::Activated | Event::Deactivated if self.focused => {
+                if matches!(e, Event::Deactivated) {
+                    self.cancel_composition();
+                }
                 self.caret_since = time::now();
                 self.win.invalidate();
             }
@@ -203,39 +221,40 @@ impl Editor {
     // ---------- Input methods ----------
 
     fn ime(&mut self, e: &Ime) {
+        self.cancel_composition();
         if self.read_only {
             return;
         }
         match e {
-            Ime::Compose { text, caret } => {
+            Ime::Compose { text, caret } if !text.is_empty() => {
                 let style = self.typing_style();
-                let units: Vec<u16> = text.encode_utf16().collect();
+                let units = self.fitting(text);
+                if units.is_empty() {
+                    return;
+                }
                 let sel = self.doc.sel;
-                let (from, to) = self.composing.take().map_or((sel.start(), sel.end()), |(p, len)| (p, Pos::new(p.line, p.at + len)));
-                let at = self.doc.edit(true, |d| {
-                    let at = d.delete(from, to);
+                let mut start = sel.start();
+                let preview = self.doc.preview(|d| {
+                    let at = d.clear(sel.start(), sel.end());
                     let end = d.insert(at, &units, style);
-                    let at = Pos::new(end.line, end.at - units.len());
-                    d.sel = Selection::at(Pos::new(at.line, at.at + (*caret).min(units.len())));
-                    at
+                    start = Pos::new(end.line, end.at - units.len());
+                    d.sel = Selection::at(Pos::new(start.line, start.at + (*caret).min(units.len())));
                 });
-                self.composing = (!units.is_empty()).then_some((at, units.len()));
+                self.composing = Some((start, units.len(), preview));
                 self.edited();
             }
             Ime::Commit(text) => {
-                self.drop_composed();
-                // Letter by letter, as typed, so that "/-" and "/>" work here too.
-                for c in text.chars() {
-                    self.type_text(c.encode_utf8(&mut [0; 4]));
-                }
+                self.doc.end_typing();
+                self.type_text(text);
+                self.doc.end_typing();
             }
-            Ime::End => self.drop_composed(),
+            _ => {}
         }
     }
 
-    fn drop_composed(&mut self) {
-        if let Some((p, len)) = self.composing.take() {
-            self.doc.edit(true, |d| d.sel = Selection::at(d.delete(p, Pos::new(p.line, p.at + len))));
+    pub fn cancel_composition(&mut self) {
+        if let Some((_, _, preview)) = self.composing.take() {
+            self.doc.cancel_preview(preview);
             self.edited();
         }
     }
@@ -250,7 +269,7 @@ impl Editor {
             return Reply::Ignored;
         }
         self.set_focus(true);
-        self.composing = None;
+        self.cancel_composition();
         if let Some((line, r)) = self.embed_at(at) {
             return self.press_embed(line, r, at, clicks);
         }

@@ -1279,8 +1279,9 @@ impl Ui {
         // A script's Ctrl isn't really down, so Windows makes a letter where it would make a control character.
         let shortcut = input::testing() && input::mods().ctrl && !input::mods().alt;
         for c in char::decode_utf16(units.into_iter().skip((first == 0) as usize)).flatten() {
-            // Enter, Tab, Backspace and Ctrl+letters were keys already.
-            if !c.is_control() && !shortcut {
+            // A handled Backspace key is never translated by step(). Input methods can post
+            // a Backspace character on its own to replace text they already entered.
+            if (!c.is_control() || c == '\u{8}') && !shortcut {
                 self.dispatch(id, Event::Char(c));
             }
         }

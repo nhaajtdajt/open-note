@@ -26,6 +26,7 @@ pub fn open_text_menu(app: &mut App, id: Guid, at: Option<Point>) {
     let reading = app.speech.is_speaking();
     let m = &mut app.notes;
     let Some(w) = m.window(id) else { return };
+    w.editor.cancel_composition();
     let caret = w.editor.selection().caret;
     let pointer = at.map_or(caret, |p| w.editor.position_at(p));
     let mut menu = Menu::new();

@@ -241,6 +241,7 @@ fn a_session() {
     assert!(note.active());
 
     typing_and_mouse(note);
+    character_backspace(note);
     windows_and_queue(note);
     menus(note);
     widgets(form);
@@ -249,6 +250,17 @@ fn a_session() {
     panics_are_contained(note);
     app(|a| a.note.destroy());
     assert!(!note.exists() && form.exists());
+}
+
+fn character_backspace(note: WinId) {
+    let before = app(|a| a.editor.markup());
+    ctrl(note, Key::of('A'));
+    typed(note, "tien");
+    typed(note, "\u{8}\u{8}ến");
+    assert_eq!(app(|a| a.editor.text()), "tiến");
+    key(note, Key::BACK);
+    assert_eq!(app(|a| a.editor.text()), "tiế");
+    app(|a| a.editor.load(&before, |_| None));
 }
 
 fn typing_and_mouse(note: WinId) {

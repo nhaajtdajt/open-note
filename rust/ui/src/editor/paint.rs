@@ -43,7 +43,7 @@ impl Editor {
         if self.spelling {
             shown.clone().for_each(|i| self.paint_spelling(c, i));
         }
-        if let Some((p, len)) = self.composing {
+        if let Some(&(p, len, _)) = self.composing.as_ref() {
             for r in self.layout.boxes(&mut self.doc, p.line, p.at..p.at + len, false) {
                 let r = self.on_window(r);
                 let y = c.snap(r.y + self.layout.baseline(r.h) + 2.0);

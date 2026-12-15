@@ -88,7 +88,7 @@ pub struct Editor {
     auto: AutoWord,
     hovered: Option<usize>,
     /// What an input method is composing: where, and how long.
-    composing: Option<(Pos, usize)>,
+    composing: Option<(Pos, usize, doc::Preview)>,
     drop_at: Option<Pos>,
     /// Mark of the text being dragged.
     dragged: Option<u32>,
@@ -175,7 +175,7 @@ impl Editor {
 
     /// True once after each change of the content (typing, undo, an attachment removed… not loading).
     pub fn take_changed(&mut self) -> bool {
-        std::mem::replace(&mut self.seen_version, self.doc.version) != self.doc.version
+        self.composing.is_none() && std::mem::replace(&mut self.seen_version, self.doc.version) != self.doc.version
     }
 
     pub fn document(&self) -> &Document {
@@ -368,8 +368,8 @@ impl Editor {
 
     pub fn set_focus(&mut self, on: bool) {
         if std::mem::replace(&mut self.focused, on) != on {
+            self.cancel_composition();
             self.caret_since = time::now();
-            self.composing = None;
             self.win.invalidate();
         }
     }

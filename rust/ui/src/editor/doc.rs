@@ -344,10 +344,16 @@ struct Step {
 }
 
 /// A part of the text that stays marked while the text around it changes.
+#[derive(Clone)]
 struct Mark {
     id: u32,
     start: Pos,
     end: Pos,
+}
+
+pub(super) struct Preview {
+    step: Step,
+    marks: Vec<Mark>,
 }
 
 #[derive(Default)]
@@ -491,6 +497,24 @@ impl Document {
 
     pub(super) fn is_typing(&self) -> bool {
         self.typing
+    }
+
+    /// Show an IME's provisional text without changing the undo or redo history.
+    pub(super) fn preview(&mut self, f: impl FnOnce(&mut Self)) -> Preview {
+        let marks = self.marks.clone();
+        self.change = Change { depth: 1, before: self.sel, ..Default::default() };
+        f(self);
+        let change = std::mem::take(&mut self.change);
+        let step = change.step.expect("a preview inserts text");
+        Preview { step, marks }
+    }
+
+    pub(super) fn cancel_preview(&mut self, mut preview: Preview) {
+        let typing = self.typing;
+        self.swap(&mut preview.step);
+        self.typing = typing;
+        self.sel = preview.step.before;
+        self.marks = preview.marks;
     }
 
     /// What is typed next starts an undo step of its own (the caret was moved).

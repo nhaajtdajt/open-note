@@ -193,7 +193,7 @@ impl Mark {
     /// `button`: its place in the window.
     pub fn paint(&self, button: Rect, hot: bool, ink: Color, c: &Canvas) {
         let middle = badge_box(c).center();
-        let inset = c.snap((button.w - badge(c)) / 2.0);
+        let inset = c.snap((BUTTON - BADGE) / 2.0);
         let hover = if hot { 1.14 } else { 1.0 };
         // Each is scaled and turned around the badge's middle.
         let placed = |c: &Canvas, size: f32, turn: f32, draw: &dyn Fn(&Canvas)| c.rotated(turn, middle, |c| c.scaled(size, size, middle, draw));

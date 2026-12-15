@@ -535,6 +535,7 @@ pub fn finish_input(m: &mut NoteManager, id: Guid) {
 /// Runs `f` on a note's window, then saves what it did to the text (for the menus, and whatever else isn't an event).
 pub fn edit(m: &mut NoteManager, id: Guid, f: impl FnOnce(&mut NoteWindow)) {
     if let Some(w) = m.window(id) {
+        w.editor.cancel_composition();
         f(w);
         w.win.invalidate();
         text_changed(m, id);
@@ -598,6 +599,9 @@ pub fn update_chrome(m: &mut NoteManager, id: Guid, animate: bool) {
     fade_to(&mut w.pin_shown, if saved { 0.75 } else if engaged { 0.5 } else { 0.0 }, animate);
     w.pin.text = if saved { PINNED } else { PIN }.into();
     w.pin.tip = t(if saved { "Remove from your saved notes (Ctrl+T)" } else { "Add to your saved notes (Ctrl+T)" }).into();
+    if note.is_locked {
+        w.editor.cancel_composition();
+    }
     w.editor.read_only = note.is_locked;
     w.win.invalidate();
     update_tabs(m, id);
@@ -724,7 +728,8 @@ pub fn begin_title_edit(m: &mut NoteManager, id: Guid) {
 }
 
 pub fn end_title_edit(m: &mut NoteManager, id: Guid, commit: bool) {
-    let Some(title) = m.window(id).and_then(|w| w.title.take()) else { return };
+    let Some(mut title) = m.window(id).and_then(|w| w.title.take()) else { return };
+    title.cancel_composition();
     let text = title.text();
     let heading = text.trim();
     if let Some(note) = m.note_mut(id).filter(|n| commit && n.heading != heading) {
@@ -775,7 +780,10 @@ pub fn event(app: &mut App, id: Guid, win: WinId, e: &Event) -> bool {
             menus::open_text_menu(app, id, None);
             true
         }
-        Event::Drop { data, at, .. } if w.part_at(*at) == Part::Text && pictures::drop(&mut app.notes, id, data, *at) => true,
+        Event::Drop { data, at, .. } if w.part_at(*at) == Part::Text => {
+            w.editor.cancel_composition();
+            pictures::drop(&mut app.notes, id, data, *at) || to_editors(app, id, e)
+        }
         _ => {
             window_event(app, id, e);
             to_editors(app, id, e)

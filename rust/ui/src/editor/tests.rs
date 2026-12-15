@@ -414,16 +414,28 @@ fn input_methods_compose_in_place() {
     for text in ["t", "ti", "tiê", "tiế"] {
         ime(&mut e, Ime::Compose { text: text.into(), caret: text.encode_utf16().count() });
         assert_eq!(e.text(), format!("a{text}b"));
+        assert!(!e.take_changed(), "preedit is never saved");
     }
     ime(&mut e, Ime::Commit("tiếng".into()));
     ime(&mut e, Ime::End);
     assert_eq!(state(&e), "[atiếngb] 6-6");
     e.undo();
     assert_eq!((e.text().as_str(), e.can_undo()), ("ab", false));
+    e.take_changed();
+    e.select_all();
     ime(&mut e, Ime::Compose { text: "x".into(), caret: 1 });
     ime(&mut e, Ime::Compose { text: "".into(), caret: 0 });
     ime(&mut e, Ime::End);
     assert_eq!(e.text(), "ab");
+    assert_eq!(e.selected_text(), "ab");
+    assert!(!e.can_undo());
+    assert!(e.can_redo());
+
+    caret(&mut e, 1);
+    ime(&mut e, Ime::Compose { text: "x".into(), caret: 0 });
+    typed(&mut e, "B");
+    ime(&mut e, Ime::End);
+    assert_eq!(e.text(), "aBb");
 }
 
 /// UniKey and EVKey: Backspaces, then the new letters as characters.
