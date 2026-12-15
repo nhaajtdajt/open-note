@@ -1,14 +1,13 @@
 """Run from rust/ with the UCRT64 tools on PATH and CARGO_TARGET_DIR=D:\\onl-target\\stress.
 
-Build: cargo build --offline --release -p opennote-app
-Process tests: python -B tools/stress.py {soak,media,disk,upgrade} (one case per run).
+Build with cargo build --offline --release -p opennote-app.
+Run python -B tools/stress.py {soak,media,disk,upgrade,microphone}, one case per run.
 All generated data and measurements land in fresh folders under D:\\onl-test\\stress.
 
 For the Rust stress tests, set OPENNOTE_TEST_INPUT=1 and
 OPENNOTE_MOTION_CHECK_DIR=D:\\onl-test\\stress. Run cargo test --offline --release
 -p opennote-app --lib <note_churn|disk_full_retries> -- --ignored --nocapture --test-threads=1.
-To check a PC with no microphone, set OPENNOTE_EXPECT_NO_MICROPHONE=1 and run
-cargo test --offline --release -p opennote-platform --lib microphone -- --include-ignored --nocapture --test-threads=1.
+The microphone case expects a PC with no recording device and also runs the removal simulation.
 """
 
 import argparse
@@ -538,6 +537,14 @@ def upgrade(folder, _):
         print(f'{kind}: {len(model)} notes, Rust and C# round trip')
 
 
+def microphone(folder, _):
+    env = {**ENV, 'TEMP': str(folder), 'TMP': str(folder), 'CARGO_TARGET_DIR': str(TARGET),
+           'OPENNOTE_EXPECT_NO_MICROPHONE': '1'}
+    sp.run(['cargo', 'test', '--offline', '--release', '-p', 'opennote-app', '-p', 'opennote-platform',
+            '--lib', 'microphone', '--', '--include-ignored', '--nocapture', '--test-threads=1'],
+           cwd=TOOLS.parent, env=env, check=True)
+
+
 def assert_texts(folder, model):
     fields = ('id', 'heading', 'text', 'state')
     project = lambda notes: sorted(tuple(n[k] for k in fields) for n in notes)
@@ -549,7 +556,7 @@ def assert_texts(folder, model):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    cases = {'soak': soak, 'media': media, 'disk': disk, 'upgrade': upgrade}
+    cases = {'soak': soak, 'media': media, 'disk': disk, 'upgrade': upgrade, 'microphone': microphone}
     parser.add_argument('case', choices=cases)
     parser.add_argument('--seconds', type=int, default=1800)
     args = parser.parse_args()

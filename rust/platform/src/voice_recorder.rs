@@ -174,14 +174,7 @@ fn record(microphone: Microphone, mut file: WavWriter, shared: &Shared) {
                 if stopping {
                     return Ok(()); // everything recorded has been written
                 }
-                if unsafe { WaitForSingleObject(shared.ready.0, 500) } == WAIT_OBJECT_0 {
-                    idle = 0;
-                } else {
-                    idle += 1;
-                    if idle >= 6 {
-                        return Err(RecordError::MicrophoneStopped);
-                    }
-                }
+                wait_for_buffer(&shared.ready, &mut idle, 500)?;
                 continue;
             }
             let heard = unsafe { std::slice::from_raw_parts((*header).lpData.0, (*header).dwBytesRecorded as usize) };
@@ -219,6 +212,18 @@ fn record(microphone: Microphone, mut file: WavWriter, shared: &Shared) {
     }
 }
 
+fn wait_for_buffer(ready: &Handle, idle: &mut usize, timeout: u32) -> Result<(), RecordError> {
+    if unsafe { WaitForSingleObject(ready.0, timeout) } == WAIT_OBJECT_0 {
+        *idle = 0;
+    } else {
+        *idle += 1;
+        if *idle >= 6 {
+            return Err(RecordError::MicrophoneStopped);
+        }
+    }
+    Ok(())
+}
+
 /// The WAV file being written: its header gets the real size at the end.
 struct WavWriter {
     file: File,
@@ -250,6 +255,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unplugged_microphone_stops_after_six_missed_buffers() {
+        let ready = Handle(unsafe { CreateEventW(None, false, false, None) }.unwrap());
+        let mut idle = 0;
+        for _ in 0..5 {
+            assert_eq!(wait_for_buffer(&ready, &mut idle, 0), Ok(()));
+        }
+        unsafe { SetEvent(ready.0) }.unwrap();
+        assert_eq!(wait_for_buffer(&ready, &mut idle, 0), Ok(()));
+        assert_eq!(idle, 0);
+        for _ in 0..5 {
+            assert_eq!(wait_for_buffer(&ready, &mut idle, 0), Ok(()));
+        }
+        assert_eq!(wait_for_buffer(&ready, &mut idle, 0), Err(RecordError::MicrophoneStopped));
+    }
+
+    #[test]
     fn the_file_is_a_wav_of_what_came_in() {
         let dir = crate::win32::temp_dir("wav");
         let path = dir.join("a.wav");
@@ -279,9 +300,15 @@ mod tests {
     fn the_microphone_for_a_moment() {
         let dir = crate::win32::temp_dir("mic");
         let path = dir.join("m.wav");
+        let expect_none = std::env::var_os("OPENNOTE_EXPECT_NO_MICROPHONE").is_some_and(|v| v == "1");
         match VoiceRecorder::start(&path) {
-            Err(e) => println!("no microphone: {e}"),
+            Err(e) => {
+                assert_eq!(e, RecordError::NoMicrophone);
+                assert!(!path.exists());
+                println!("no microphone: {e}");
+            }
             Ok(recorder) => {
+                assert!(!expect_none, "test PC has a usable microphone");
                 std::thread::sleep(Duration::from_millis(400));
                 let (length, failed) = (recorder.length(), recorder.failed());
                 recorder.stop();
