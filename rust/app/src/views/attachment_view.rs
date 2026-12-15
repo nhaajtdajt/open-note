@@ -62,8 +62,10 @@ pub fn make_for<A: Application>(
     })
 }
 
-/// A frame's natural size or a picture's size changed: the note-window job connects this to its editor.
-pub fn resized(_app: &mut App, _win: WinId) {}
+/// A frame's natural size or a picture's size changed.
+pub fn resized(app: &mut App, win: WinId) {
+    app.notes.attachment_resized(win);
+}
 
 /// Can Windows read it as a picture?
 pub fn is_readable(file: &Path) -> bool {

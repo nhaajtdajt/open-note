@@ -14,6 +14,7 @@ use std::time::Duration;
 const MISSING: &str = "[picture not found]";
 const BAD: &str = "[picture can't be shown]";
 const FIRST_DECODE: u32 = 480;
+const SYNC_PIXELS: u64 = 16_000_000;
 const STEP: u32 = 128;
 const RADIUS: f32 = 6.0;
 
@@ -67,13 +68,17 @@ impl<A: Application> PictureView<A> {
             host.deliver(id, (width, result), |p: &mut Picture, (width, pixels)| {
                 p.decoding = false;
                 if let Some(image) = pixels.and_then(|bits| Image::new(&bits).ok()) {
-                    let changed = p.image.as_ref().is_some_and(|old| u64::from(old.w) * u64::from(image.h) != u64::from(image.w) * u64::from(old.h));
+                    let changed = p.image.as_ref().is_none_or(|old| u64::from(old.w) * u64::from(image.h) != u64::from(image.w) * u64::from(old.h));
                     p.image = Some(image);
                     p.decoded = width;
                     return changed;
                 } else if width > p.decoded {
                     // Leave the last good bitmap up if the file is no longer readable.
                     p.decoded = width;
+                    if p.image.is_none() {
+                        p.info = None;
+                        return true;
+                    }
                 }
                 false
             });
@@ -86,6 +91,12 @@ impl<A: Application> PictureView<A> {
             if p.image.is_none() {
                 let shown = ((width - 2.0) * scale).ceil() as u32;
                 let first = decode_width(info.w, shown).min(FIRST_DECODE);
+                // A PNG decoder may read every source pixel even for a small preview.
+                if u64::from(info.w) * u64::from(info.h) > SYNC_PIXELS {
+                    drop(p);
+                    self.sharpen(first);
+                    return measured_picture(width, scale, info.w, (info.w, info.h), selected);
+                }
                 p.image = gfx::decode_file(&self.file.full, first).ok().and_then(|pixels| Image::new(&pixels).ok());
                 p.decoded = first;
                 if p.image.is_none() {
@@ -163,7 +174,7 @@ impl<A: Application> Attachment for PictureView<A> {
             }
             drop(p);
             self.sharpen((area.w * c.scale()).ceil() as u32);
-        } else {
+        } else if !p.decoding {
             let text = Text::single(t(p.problem), &self.text.get());
             c.clip(inner, |c| c.text(&text, Point::new(inner.x + 6.0, inner.y + 3.0), ink.fade(0.5)));
         }
