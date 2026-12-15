@@ -619,7 +619,7 @@ impl AgentNotes for App {
 // ---------- error.log ----------
 
 /// Never lose notes to a bug: what went wrong goes to error.log (the toolkit keeps the app running).
-fn log_panics(data: &Path) {
+pub(crate) fn log_panics(data: &Path) {
     let data = data.to_path_buf();
     std::panic::set_hook(Box::new(move |info| log_error(&data, &format!("{info}\n{}", std::backtrace::Backtrace::force_capture()))));
 }
