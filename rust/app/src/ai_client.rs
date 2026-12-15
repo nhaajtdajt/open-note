@@ -13,9 +13,16 @@ pub struct AiClient(pub CancelToken);
 
 impl HttpClient for AiClient {
     fn send(&self, r: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.send_with_timeout(r, TIMEOUT)
+    }
+}
+
+impl AiClient {
+    /// Key validation uses the reference window's shorter, 15-second timeout.
+    pub fn send_with_timeout(&self, r: &HttpRequest, timeout: Duration) -> Result<HttpResponse, HttpError> {
         let headers: Vec<(&str, &str)> = r.headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
         let request = ai_http::Request { method: r.method, url: &r.url, headers: &headers, json: r.body.as_deref() };
-        match ai_http::send(&request, TIMEOUT, &self.0) {
+        match ai_http::send(&request, timeout, &self.0) {
             Ok(answer) => Ok(HttpResponse { status: answer.status, body: answer.body }),
             Err(ai_http::HttpError::Invalid) => Err(HttpError::Invalid),
             Err(ai_http::HttpError::NoConnection) => Err(HttpError::NoConnection),
