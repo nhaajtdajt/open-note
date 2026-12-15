@@ -241,6 +241,13 @@ pub fn with<A: Application, R>(f: impl FnOnce(&mut A) -> R) -> R {
     r
 }
 
+/// Like `with`, but None while the app is in the middle of handling something (a hook that Windows calls at any time).
+pub fn try_with<A: Application, R>(f: impl FnOnce(&mut A) -> R) -> Option<R> {
+    let r = ui().with_app(|app| f(app.downcast_mut().expect(WRONG_APP)))?;
+    ui().drain();
+    Some(r)
+}
+
 /// Paints a window and gives the picture, see-through parts included (scripted tests).
 #[doc(hidden)]
 pub fn picture(win: WinId) -> gfx::Pixels {

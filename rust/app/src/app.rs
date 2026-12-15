@@ -173,7 +173,12 @@ impl App {
         self.configure_start_with_windows();
         let warning = self.settings_error.take();
         self.register_hotkeys(warning);
-        self._session = SessionEnd::watch(|| opennote_ui::run::with(App::session_ending)).ok();
+        self._session = SessionEnd::watch(|| {
+            // The app may be in the middle of a handler: then it saves as soon as that is over.
+            if opennote_ui::run::try_with(App::session_ending).is_none() {
+                opennote_ui::post(|a: &mut App| a.session_ending());
+            }
+        }).ok();
         self._agents = AgentServer::start(id, answer_agent).ok();
 
         let read_failed = self.notes.settings.read_failed;
