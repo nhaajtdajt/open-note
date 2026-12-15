@@ -63,6 +63,9 @@ impl ArchiveBinWindow {
         s.slide.go(0.0, now, 340.0 * ms, Ease::BackOut(0.4));
         s.opacity = Motion::fixed(0.0);
         s.opacity.go(1.0, now, 120.0 * ms, Ease::QuarticOut);
+        drop(s);
+        // Created hidden: without this the bin was there (notes were drawn into it) but nobody could see it.
+        self.win.show();
         self.win.invalidate();
     }
 
@@ -310,6 +313,16 @@ mod tests {
         ] {
             assert_eq!(placement(area, w, h), (window, zone, center));
         }
+    }
+
+    #[test]
+    fn the_bin_is_shown_when_it_slides_in() {
+        std::env::set_var("OPENNOTE_TEST_INPUT", "1");
+        let mut bin = ArchiveBinWindow::new(true);
+        assert!(!bin.win().visible());
+        bin.slide_in();
+        assert!(bin.win().visible(), "the bin has to be shown, not only made");
+        bin.win().destroy();
     }
 
     #[test]
