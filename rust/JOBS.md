@@ -18,3 +18,4 @@ Read first: `DESIGN.md`, then `ui/examples/gallery.rs` and `ui/tests/scripted.rs
 **Report**: what is done, what differs from the C# and why, what you couldn't check, changes outside your files.
 
 **No boxes on the owner's screen.** A test program that crashes must not show Windows' error box: build .NET test programs under `D:\onl-test` (its `Directory.Build.targets` takes care of it); anything else calls `SetErrorMode(0x8003)` first.
+- Run the tests with `-- --test-threads=1`: several tests use a window and timeouts and fail by timing when run in parallel.
