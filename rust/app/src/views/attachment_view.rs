@@ -43,7 +43,7 @@ pub(super) fn fraction(position: Duration, length: Duration) -> f32 {
 
 /// The view for a safe path from the note's store, even if its file is gone.
 pub fn make(images: &ImageStore, relative_path: &str, win: WinId) -> Option<Embed> {
-    make_for(images, relative_path, win, resized, false)
+    make_for(images, relative_path, win, resized, opennote_ui::input::testing())
 }
 
 /// Also used by the standalone editor example, whose app owns its own editor.

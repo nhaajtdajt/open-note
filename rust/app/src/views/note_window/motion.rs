@@ -487,7 +487,7 @@ mod tests {
         std::env::var_os("OPENNOTE_MOTION_CHECK_DIR").map(PathBuf::from)
     }
 
-    fn wait(ms: u64) {
+    pub(super) fn wait(ms: u64) {
         let end = Instant::now() + Duration::from_millis(ms);
         loop {
             run::pump();
@@ -507,12 +507,12 @@ mod tests {
         unsafe { PostMessageW(Some(win.hwnd()), msg, WPARAM(usize::from(msg != WM_LBUTTONUP)), LPARAM((x | y << 16) as isize)).unwrap(); }
     }
 
-    fn mouse(win: WinId, msg: u32, screen: PixelPoint) {
+    pub(super) fn mouse(win: WinId, msg: u32, screen: PixelPoint) {
         post_mouse(win, msg, screen);
         run::pump();
     }
 
-    fn point(win: WinId, x: i32, y: i32) -> PixelPoint {
+    pub(super) fn point(win: WinId, x: i32, y: i32) -> PixelPoint {
         let b = win.bounds();
         PixelPoint { x: b.x + (x as f32 * win.scale()) as i32, y: b.y + (y as f32 * win.scale()) as i32 }
     }
@@ -700,3 +700,7 @@ mod tests {
         assert_eq!(pulled(from, to, 1.0, true), PixelPoint { x: -300, y: 276 });
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/support/churn.rs"]
+mod churn;

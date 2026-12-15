@@ -46,6 +46,8 @@ pub struct App {
     /// A note file to open once started (a double-click on an .onote file).
     note_file: Option<PathBuf>,
     settings_error: Option<String>,
+    #[cfg(test)]
+    pub(crate) save_warnings: usize,
     /// Last, so another copy can only start when everything above is gone.
     _instance: Instance,
 }
@@ -120,6 +122,8 @@ pub fn start(args: Vec<String>) -> i32 {
             active: false,
             note_file,
             settings_error,
+            #[cfg(test)]
+            save_warnings: 0,
             _instance: instance,
         };
         let settings = &app.notes.settings;
@@ -146,7 +150,7 @@ impl App {
             custom_data_directory: true, data_directory, ai: Arc::new(notes.settings.create_ai_corrector()), notes,
             speech: Speech::default(), tray: None, hotkeys: None, _session: None, _agents: None,
             views: HashMap::new(), notes_list: WinId::NONE, help: WinId::NONE, api_keys: WinId::NONE,
-            active: false, note_file: None, settings_error: None, _instance: instance,
+            active: false, note_file: None, settings_error: None, save_warnings: 0, _instance: instance,
         }
     }
 
@@ -473,6 +477,8 @@ impl App {
 
     /// The notes couldn't be saved (told once per streak of failures).
     pub fn save_failed(&mut self, reason: &str) {
+        #[cfg(test)]
+        { self.save_warnings += 1; }
         self.warn(t("Open Note couldn't save"), &format!("{reason}\n{}", t("Your notes are kept in memory and saving will be retried.")));
     }
 
@@ -642,7 +648,7 @@ impl AgentNotes for App {
 // ---------- error.log ----------
 
 /// Never lose notes to a bug: what went wrong goes to error.log (the toolkit keeps the app running).
-fn log_panics(data: &Path) {
+pub(crate) fn log_panics(data: &Path) {
     let data = data.to_path_buf();
     std::panic::set_hook(Box::new(move |info| log_error(&data, &format!("{info}\n{}", std::backtrace::Backtrace::force_capture()))));
 }

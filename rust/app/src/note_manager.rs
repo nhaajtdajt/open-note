@@ -52,6 +52,8 @@ pub struct NoteManager {
     dirty: bool,
     save_failure_reported: bool,
     last_save_error: String,
+    #[cfg(test)]
+    save: fn(&NoteStore, &StoreData) -> Result<(), FileError>,
     picker: WinId,
     last_active: Option<Guid>,
 }
@@ -85,6 +87,8 @@ impl NoteManager {
             dirty: false,
             save_failure_reported: false,
             last_save_error: String::new(),
+            #[cfg(test)]
+            save: NoteStore::save,
             picker: WinId::NONE,
             last_active: None,
         })
@@ -649,7 +653,11 @@ impl NoteManager {
 
     fn save_now(&mut self) {
         time::cancel(SAVE);
-        match self.store.save(&self.data) {
+        #[cfg(test)]
+        let result = (self.save)(&self.store, &self.data);
+        #[cfg(not(test))]
+        let result = self.store.save(&self.data);
+        match result {
             Ok(()) => (self.dirty, self.save_failure_reported) = (false, false),
             Err(e) => {
                 self.last_save_error = e.message;
@@ -680,6 +688,10 @@ impl NoteManager {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/disk_full.rs"]
+mod disk_full;
 
 /// The neighbour that takes the place of a tab that goes: the next one, or the one before the last.
 fn beside(tabs: &[Guid], note: Guid) -> Guid {
