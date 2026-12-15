@@ -136,6 +136,10 @@ pub(crate) struct Win {
     click_through: bool,
     no_activate: bool,
     opacity: Cell<f32>,
+    layer_at: Cell<Option<PixelPoint>>,
+    placing_layer: Cell<bool>,
+    keep_layer: Cell<bool>,
+    layer: RefCell<Option<(WinId, Surface)>>,
     visible: Cell<bool>,
     show_waits: Cell<bool>,
     paint_waits: Cell<bool>,
@@ -244,6 +248,11 @@ pub fn picture(win: WinId) -> gfx::Pixels {
         w.changed.set(None);
     }
     ui().paint(win, None);
+    if let Some(w) = win.get() {
+        if let Some((_, layer)) = w.layer.borrow().as_ref() {
+            return layer.pixels();
+        }
+    }
     ui().scratch.borrow().as_ref().map_or(gfx::Pixels::new(1, 1), |(_, s)| s.pixels())
 }
 
@@ -443,7 +452,8 @@ impl Ui {
         if w <= 0 || h <= 0 || only.is_some_and(|r| r.w <= 0.0) {
             return;
         }
-        let Ok(mut scratch) = self.scratch.try_borrow_mut() else { return };
+        let storage = if win.keep_layer.get() { &win.layer } else { &self.scratch };
+        let Ok(mut scratch) = storage.try_borrow_mut() else { return };
         let same = scratch.as_ref().is_some_and(|(of, s)| *of == id && s.w == w && s.h == h);
         if !same {
             let fits = scratch.take().filter(|(_, s)| s.w == w && s.h == h).map(|(_, s)| s);
@@ -469,7 +479,7 @@ impl Ui {
         });
         match to {
             Some(dc) => surface.blit(dc),
-            None => win.present(Some(surface)),
+            None => win.present(surface),
         }
         if !whole {
             *scratch = None; // nothing to add a part to
@@ -682,6 +692,10 @@ impl WindowSpec<'_> {
             click_through: self.click_through,
             no_activate: self.no_activate,
             opacity: Cell::new(1.0),
+            layer_at: Cell::new(None),
+            placing_layer: Cell::new(false),
+            keep_layer: Cell::new(false),
+            layer: RefCell::default(),
             visible: Cell::new(false),
             show_waits: Cell::new(false),
             paint_waits: Cell::new(false),
@@ -766,24 +780,23 @@ impl Win {
         (r.right, r.bottom)
     }
 
-    /// Hands a see-through window's new content (none: only its opacity) to Windows.
-    fn present(&self, surface: Option<&Surface>) {
+    /// Hands a see-through window's content, opacity and optional new position to Windows together.
+    fn present(&self, surface: &Surface) {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
             SourceConstantAlpha: (self.opacity.get().clamp(0.0, 1.0) * 255.0).round() as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let hwnd = self.hwnd.get();
+        let b = self.place.get();
+        let at = self.layer_at.take().filter(|p| (p.x, p.y) != (b.x, b.y)).map(|p| POINT { x: p.x, y: p.y });
+        let (size, from) = (SIZE { cx: surface.w, cy: surface.h }, POINT::default());
+        self.placing_layer.set(at.is_some());
         let _ = unsafe {
-            match surface {
-                Some(s) => {
-                    let (size, from) = (SIZE { cx: s.w, cy: s.h }, POINT::default());
-                    UpdateLayeredWindow(hwnd, None, None, Some(&size), Some(s.dc), Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA)
-                }
-                None => UpdateLayeredWindow(hwnd, None, None, None, None, None, COLORREF(0), Some(&blend), ULW_ALPHA),
-            }
+            UpdateLayeredWindow(self.hwnd.get(), None, at.as_ref().map(|p| p as *const _), Some(&size),
+                Some(surface.dc), Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA)
         };
+        self.placing_layer.set(false);
     }
 }
 
@@ -826,6 +839,9 @@ impl WinId {
 
     /// Moves and sizes it. On the way to a monitor with another scaling Windows resizes it once, so it may take two steps.
     pub fn set_bounds(self, r: PixelRect) {
+        if let Some(w) = self.get() {
+            w.layer_at.set(None);
+        }
         for _ in 0..2 {
             let _ = unsafe { SetWindowPos(self.hwnd(), None, r.x, r.y, r.width, r.height, SWP_NOZORDER | SWP_NOACTIVATE) };
             if self.bounds() == r {
@@ -895,6 +911,7 @@ impl WinId {
             ui().push(Job::Event(self, Event::Deactivated));
         }
         ui().drop_scratch(Some(self));
+        self.keep_layer(false);
         ui().push(Job::Event(self, Event::Hidden));
     }
 
@@ -969,6 +986,53 @@ impl WinId {
         self.invalidate();
     }
 
+    /// Draws a replacement before the next queued action, such as hiding the window underneath it.
+    pub fn paint_before_next_job(self) {
+        ui().push(Job::Outside(Box::new(move || {
+            if self.visible() {
+                ui().paint(self, None);
+            }
+        })));
+    }
+
+    /// Presents a transformed layer at a new position in the same update as its new pixels.
+    pub fn present_at(self, at: PixelPoint, opacity: f32) {
+        if let Some(w) = self.get() {
+            w.layer_at.set(Some(at));
+            w.opacity.set(opacity);
+            self.invalidate();
+        }
+    }
+
+    /// Retains the painted layer while its whole-window alpha is animated.
+    pub fn keep_layer(self, keep: bool) {
+        let Some(w) = self.get() else { return };
+        if w.keep_layer.replace(keep) == keep {
+            return;
+        }
+        if keep {
+            if let Ok(mut scratch) = ui().scratch.try_borrow_mut() {
+                if scratch.as_ref().is_some_and(|(id, _)| *id == self) {
+                    *w.layer.borrow_mut() = scratch.take();
+                }
+            }
+        } else {
+            w.layer.borrow_mut().take();
+        }
+    }
+
+    /// Copies the current pixels for a short transform that leaves the window's content intact.
+    pub fn layer_pixels(self) -> Option<gfx::Pixels> {
+        let w = self.get()?;
+        for storage in [&w.layer, &ui().scratch] {
+            let Ok(painted) = storage.try_borrow() else { continue };
+            if let Some((_, surface)) = painted.as_ref().filter(|(id, s)| *id == self && (s.w, s.h) == w.pixels()) {
+                return Some(surface.pixels());
+            }
+        }
+        None
+    }
+
     /// Only this part changed (a blinking caret).
     pub fn invalidate_part(self, r: Rect) {
         self.changed(Some(r));
@@ -995,7 +1059,15 @@ impl WinId {
     pub fn set_opacity(self, opacity: f32) {
         let Some(w) = self.get() else { return };
         if w.opacity.replace(opacity) != opacity && w.visible.get() && !w.show_waits.get() && !w.framed {
-            w.present(None);
+            for storage in [&w.layer, &ui().scratch] {
+                if let Ok(s) = storage.try_borrow() {
+                    if let Some((_, surface)) = s.as_ref().filter(|(id, s)| *id == self && (s.w, s.h) == w.pixels()) {
+                        w.present(surface);
+                        return;
+                    }
+                }
+            }
+            self.invalidate();
         }
     }
 
@@ -1152,7 +1224,11 @@ impl Ui {
                     self.dispatch(id, Event::Resized);
                 }
                 if (before.x, before.y) != (now.x, now.y) {
-                    self.dispatch(id, Event::Moved);
+                    if win.placing_layer.get() {
+                        self.push(Job::Event(id, Event::Moved));
+                    } else {
+                        self.dispatch(id, Event::Moved);
+                    }
                 }
                 done
             }

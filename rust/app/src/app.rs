@@ -131,6 +131,20 @@ pub fn start(args: Vec<String>) -> i32 {
 }
 
 impl App {
+    #[cfg(test)]
+    pub(crate) fn scripted(data_directory: PathBuf) -> Self {
+        let id = opennote_core::Guid::new().to_n();
+        let instance = single_instance::start(&id, &Launch { exit: false, resumed: false, note_file: None }).unwrap().unwrap();
+        let (settings, _) = AppSettings::load(&data_directory);
+        let notes = NoteManager::new(NoteStore::new(&data_directory), settings).unwrap();
+        Self {
+            custom_data_directory: true, data_directory, ai: Arc::new(notes.settings.create_ai_corrector()), notes,
+            speech: Speech::default(), tray: None, hotkeys: None, _session: None, _agents: None,
+            views: HashMap::new(), notes_list: WinId::NONE, help: WinId::NONE, api_keys: WinId::NONE,
+            active: false, note_file: None, settings_error: None, _instance: instance,
+        }
+    }
+
     /// The very first start: the language Open Note speaks was chosen. One other than English is also
     /// taken as your own language for Check with AI (someone picking English may well be learning it,
     /// so then that is still guessed from Windows).
@@ -465,6 +479,7 @@ impl App {
     /// The tray's Exit and the quit shortcut. When the notes can't be saved (full disk, folder not
     /// writable), ask before quitting would lose the latest changes.
     pub fn quit_from_user(&mut self) {
+        self.notes.finish_inputs();
         match self.notes.try_save() {
             Ok(()) => self.exit(),
             Err(reason) => {
