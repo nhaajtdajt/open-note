@@ -131,7 +131,10 @@ fn restart_promotes_the_completed_temp_save() {
     let staged = Folder::new();
     let newer = NoteStore::new(&staged.0);
     newer.save(&with(vec![note("![voice](voice/0123456789abcdef0123456789abcdef.wav)")])).unwrap();
-    fs::write(dir.0.join("notes.json.tmp"), fs::read(newer.file_path()).unwrap()).unwrap();
+    let temp = dir.0.join("notes.json.tmp");
+    fs::write(&temp, fs::read(newer.file_path()).unwrap()).unwrap();
+    let later = fs::metadata(store.file_path()).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    fs::OpenOptions::new().write(true).open(temp).unwrap().set_modified(later).unwrap();
     let loaded = store.load().unwrap();
     assert_eq!(loaded.notes[0].text, "![voice](voice/0123456789abcdef0123456789abcdef.wav)");
     assert!(fs::read_to_string(store.backup_path()).unwrap().contains("before recording"));
@@ -147,7 +150,94 @@ fn duplicate_note_ids_are_repaired_without_dropping_records() {
     let data = load(&dir);
     assert_eq!(data.notes[0].id, first.id);
     assert_ne!(data.notes[1].id, first.id);
+    assert_ne!(&data.notes[1].id.0[..4], &first.id.0[..4]);
     assert_eq!(&data.notes[1].text, "second");
+    assert_eq!(load(&dir).notes[1].id, data.notes[1].id);
+}
+
+#[test]
+fn recovery_refuses_a_future_backup_even_without_a_primary() {
+    let dir = Folder::new();
+    let store = NoteStore::new(&dir.0);
+    let future = br#"{"version":999,"notes":{"format":"changed"}}"#;
+    fs::write(store.backup_path(), future).unwrap();
+    let temp = dir.0.join("notes.json.tmp");
+    fs::write(&temp, br#"{"version":2,"notes":[{"text":"staged"}]}"#).unwrap();
+    let later = fs::metadata(store.backup_path()).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    fs::OpenOptions::new().write(true).open(&temp).unwrap().set_modified(later).unwrap();
+    assert!(NoteStore::new(&dir.0).load().unwrap_err().message.contains("newer Open Note"));
+    assert_eq!(fs::read(store.backup_path()).unwrap(), future);
+    assert!(temp.exists());
+    assert!(!store.file_path().exists());
+}
+
+#[test]
+fn a_tied_temp_does_not_replace_the_primary() {
+    let dir = Folder::new();
+    let store = NoteStore::new(&dir.0);
+    store.save(&with(vec![note("committed")])).unwrap();
+    let modified = fs::metadata(store.file_path()).unwrap().modified().unwrap();
+    let temp = dir.0.join("notes.json.tmp");
+    let staged = br#"{"version":2,"notes":[{"text":"stale"}]}"#;
+    fs::write(&temp, staged).unwrap();
+    fs::OpenOptions::new().write(true).open(temp).unwrap().set_modified(modified).unwrap();
+    assert_eq!(load(&dir).notes[0].text, "committed");
+    let [name] = &corrupt(&dir, ".tmp.json")[..] else { panic!() };
+    assert_eq!(fs::read(dir.0.join(name)).unwrap(), staged);
+}
+
+#[test]
+fn recovery_keeps_the_backup_that_predates_the_primary() {
+    let dir = Folder::new();
+    let store = NoteStore::new(&dir.0);
+    store.save(&with(vec![note("old")])).unwrap();
+    store.save(&with(vec![note("committed")])).unwrap();
+    let old = fs::read(store.backup_path()).unwrap();
+    let temp = dir.0.join("notes.json.tmp");
+    fs::write(&temp, br#"{"version":2,"notes":[{"text":"staged"}]}"#).unwrap();
+    let later = fs::metadata(store.file_path()).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    fs::OpenOptions::new().write(true).open(temp).unwrap().set_modified(later).unwrap();
+    assert_eq!(load(&dir).notes[0].text, "staged");
+    assert!(fs::read_to_string(store.backup_path()).unwrap().contains("committed"));
+    let [name] = &corrupt(&dir, ".bak.json")[..] else { panic!() };
+    assert_eq!(fs::read(dir.0.join(name)).unwrap(), old);
+}
+
+#[test]
+fn recovering_without_a_primary_keeps_the_older_backup_across_restarts() {
+    let dir = Folder::new();
+    let store = NoteStore::new(&dir.0);
+    let old = br#"{"version":2,"notes":[{"text":"backup"}]}"#;
+    fs::write(store.backup_path(), old).unwrap();
+    let temp = dir.0.join("notes.json.tmp");
+    fs::write(&temp, br#"{"version":2,"notes":[{"text":"staged"}]}"#).unwrap();
+    let later = fs::metadata(store.backup_path()).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    fs::OpenOptions::new().write(true).open(temp).unwrap().set_modified(later).unwrap();
+    assert_eq!(load(&dir).notes[0].text, "staged");
+    assert_eq!(load(&dir).notes[0].text, "staged");
+    store.save(&with(vec![note("edited")])).unwrap();
+    let [name] = &corrupt(&dir, ".bak.json")[..] else { panic!() };
+    assert_eq!(fs::read(dir.0.join(name)).unwrap(), old);
+}
+
+#[test]
+fn a_locked_recovery_file_cannot_block_reading_a_healthy_primary() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for name in ["notes.json.bak", "notes.json.tmp"] {
+        let dir = Folder::new();
+        let mut store = NoteStore::new(&dir.0);
+        store.save(&with(vec![note("committed")])).unwrap();
+        let path = dir.0.join(name);
+        let staged = br#"{"version":2,"notes":[{"text":"recovery"}]}"#;
+        fs::write(&path, staged).unwrap();
+        let held = fs::OpenOptions::new().write(true).share_mode(0).open(&path).unwrap();
+        assert_eq!(store.load().unwrap().notes[0].text, "committed");
+        assert!(store.other_note_files().contains(&None));
+        assert!(store.save(&with(vec![note("edited")])).is_err());
+        drop(held);
+        store.save(&with(vec![note("edited")])).unwrap();
+        assert!(store.other_note_files().iter().flatten().any(|s| s.as_bytes() == staged));
+    }
 }
 
 #[test]

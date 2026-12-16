@@ -2,9 +2,11 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
 
 use windows::core::{Result, BOOL, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{FILETIME, LRESULT, SYSTEMTIME};
+use windows::Win32::Foundation::{E_FAIL, FILETIME, HWND, LPARAM, LRESULT, SYSTEMTIME, WPARAM};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
@@ -116,30 +118,58 @@ pub(crate) fn shell_execute(file: &OsStr, arguments: &str) -> Result<()> {
 // ---------- The end of the session ----------
 
 /// Answers Windows' shutdown query after asking the app to save.
-pub struct SessionEnd(#[allow(dead_code)] HiddenWindow); // kept for its window
+pub struct SessionEnd {
+    hwnd: isize,
+    thread: Option<thread::JoinHandle<()>>,
+}
 
 impl SessionEnd {
-    pub fn watch(ending: impl Fn() -> bool + 'static) -> Result<SessionEnd> {
-        Ok(SessionEnd(HiddenWindow::new("OpenNoteSession", None, move |_, msg, _, _| {
-            (msg == WM_QUERYENDSESSION).then(|| LRESULT(isize::from(ending())))
-        })?))
+    pub fn watch(save: impl Fn() -> bool + Send + 'static) -> Result<SessionEnd> {
+        let (ready, window) = mpsc::sync_channel(0);
+        let thread = thread::Builder::new().name("Windows session end".into()).spawn(move || {
+            let made = HiddenWindow::new("OpenNoteSession", None, move |_, msg, w, _| match msg {
+                WM_QUERYENDSESSION => Some(LRESULT(isize::from(save()))),
+                WM_ENDSESSION => {
+                    if w.0 != 0 {
+                        save();
+                    }
+                    Some(LRESULT(0))
+                }
+                WM_CLOSE => {
+                    unsafe { PostQuitMessage(0) };
+                    Some(LRESULT(0))
+                }
+                _ => None,
+            });
+            if ready.send(made.as_ref().map(|window| window.hwnd.0 as isize).map_err(Clone::clone)).is_err() {
+                return;
+            }
+            let Ok(_window) = made else { return };
+            let mut msg = MSG::default();
+            unsafe {
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+        })?;
+        let hwnd = window.recv().map_err(|_| windows::core::Error::from_hresult(E_FAIL))??;
+        Ok(SessionEnd { hwnd, thread: Some(thread) })
     }
 }
 
-/// Leaves a window-less helper (`--resume`) behind that becomes the app again after 20 s: another app
-/// may block the shutdown, and the PC then just goes on. If it really shuts down the helper ends with it.
-pub fn leave_resume_helper(data_directory: &str) {
-    if let Ok(exe) = std::env::current_exe() {
-        // Windows may refuse new processes this late in a real shutdown; nothing to bring back then.
-        let _ = std::process::Command::new(exe).args(["--resume", "--data", data_directory]).spawn();
+impl Drop for SessionEnd {
+    fn drop(&mut self) {
+        unsafe { let _ = PostMessageW(Some(HWND(self.hwnd as _)), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, rc::Rc};
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering::Relaxed}};
 
     const MOMENTS: [i64; 8] = [0, 951782400000, 1718000040000, 1765724400000, 1765684861000, 1893456000000, 946684799000, 1719792000000];
 
@@ -164,18 +194,31 @@ mod tests {
 
     #[test]
     fn the_end_of_the_session_is_heard_before_windows_gets_its_yes() {
-        let heard = Rc::new(Cell::new(false));
+        let heard = Arc::new(AtomicUsize::new(0));
         let h = heard.clone();
-        let watch = SessionEnd::watch(move || { h.set(true); true }).unwrap();
-        let answer = unsafe { SendMessageW(watch.0.hwnd, WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
-        assert!(heard.get() && answer.0 == 1);
+        let watch = SessionEnd::watch(move || { h.fetch_add(1, Relaxed); true }).unwrap();
+        let answer = unsafe { SendMessageW(HWND(watch.hwnd as _), WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
+        assert!(heard.load(Relaxed) == 1 && answer.0 == 1);
     }
 
     #[test]
     fn the_session_query_can_be_rejected_when_the_save_cannot_run() {
         let watch = SessionEnd::watch(|| false).unwrap();
-        let answer = unsafe { SendMessageW(watch.0.hwnd, WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
+        let answer = unsafe { SendMessageW(HWND(watch.hwnd as _), WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
         assert_eq!(answer.0, 0);
+    }
+
+    #[test]
+    fn confirmed_session_end_retries_a_save_that_could_not_run_at_query_time() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        let watch = SessionEnd::watch(move || count.fetch_add(1, Relaxed) > 0).unwrap();
+        let send = |message, value| unsafe { SendMessageW(HWND(watch.hwnd as _), message, Some(WPARAM(value)), Some(LPARAM(0))) };
+        assert_eq!(send(WM_QUERYENDSESSION, 0).0, 0);
+        send(WM_ENDSESSION, 0);
+        assert_eq!(attempts.load(Relaxed), 1);
+        send(WM_ENDSESSION, 1);
+        assert_eq!(attempts.load(Relaxed), 2);
     }
 
     #[test]

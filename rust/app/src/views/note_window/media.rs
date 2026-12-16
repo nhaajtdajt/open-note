@@ -192,7 +192,7 @@ fn insert_next(m: &mut NoteManager, id: Guid, win: WinId, mut files: VecDeque<Pa
     }
 }
 
-fn copy_file(images: &ImageStore, file: &Path) -> Result<String, String> {
+pub(super) fn copy_file(images: &ImageStore, file: &Path) -> Result<String, String> {
     let path = images.new_path(&pictures::extension(file)).map_err(|e| e.message)?;
     let Some(full) = images.full_path(&path) else { return Err(path) };
     let part = full.with_extension(format!("{}.part", pictures::extension(file)));
@@ -326,28 +326,24 @@ pub fn finish_recording(m: &mut NoteManager, id: Guid, keep: bool) {
     let Some(file) = m.images.full_path(&path) else { return };
     let pending = file.with_extension("wav.recording");
     if keep && length >= Duration::from_millis(300) {
-        match std::fs::rename(&pending, &file) {
-            Ok(()) => {
-                let Some(w) = m.window(id) else { return };
-                let locked = w.editor.read_only;
-                w.editor.read_only = false;
-                if w.editor.mark(mark).is_none() {
-                    let at = w.editor.document().end();
-                    w.editor.select(at, at);
-                    pictures::insert(m, id, &path, None);
-                    super::text_changed(m, id);
-                } else if let Some(next) = insert_marked(m, id, win, mark, &path, None) {
-                    drop_mark(m, id, win, next);
-                }
-                if let Some(w) = m.window(id) {
-                    w.editor.read_only = locked;
-                }
-            }
-            Err(error) => {
-                drop_mark(m, id, win, mark);
-                show_notice(m, id, &t_with("Couldn't add the file: {0}", &[&error.to_string()]));
-            }
+        if let Err(error) = m.images.publish_recording(&path) {
+            show_notice(m, id, &t_with("Couldn't add the file: {0}", &[&error.message]));
         }
+        let Some(w) = m.window(id) else { return };
+        let locked = w.editor.read_only;
+        w.editor.read_only = false;
+        if w.editor.mark(mark).is_none() {
+            let at = w.editor.document().end();
+            w.editor.select(at, at);
+            pictures::insert(m, id, &path, None);
+            super::text_changed(m, id);
+        } else if let Some(next) = insert_marked(m, id, win, mark, &path, None) {
+            drop_mark(m, id, win, next);
+        }
+        if let Some(w) = m.window(id) {
+            w.editor.read_only = locked;
+        }
+        m.recording_added(path);
     } else {
         drop_mark(m, id, win, mark);
         let _ = std::fs::remove_file(pending);
@@ -360,6 +356,23 @@ pub fn finish_recording(m: &mut NoteManager, id: Guid, keep: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finished_recording_survives_cleanup_before_its_note_is_saved() {
+        let data = std::env::temp_dir().join(format!("finished-recording-{}", Guid::new().to_n()));
+        let images = ImageStore::new(&data);
+        let path = images.new_path("wav").unwrap();
+        let file = images.full_path(&path).unwrap();
+        let pending = file.with_extension("wav.recording");
+        let wav = [opennote_core::wave_file::header(4).as_slice(), &[1, 2, 3, 4]].concat();
+        std::fs::write(&pending, &wav).unwrap();
+        images.publish_recording(&path).unwrap();
+        assert_eq!(images.delete_unreferenced([], &[]), 0);
+        assert_eq!(std::fs::read(&file).unwrap(), wav);
+        images.recording_saved(&path);
+        assert_eq!(images.delete_unreferenced([], &[]), 1);
+        std::fs::remove_dir_all(data).unwrap();
+    }
 
     #[test]
     fn a_failed_file_copy_keeps_the_original_selection() {

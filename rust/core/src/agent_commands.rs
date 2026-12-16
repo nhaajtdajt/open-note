@@ -42,6 +42,7 @@ enum Stop {
     /// The user or the agent got the command wrong; the message says how to fix it (C#'s AgentException).
     Wrong(String),
     File(FileError),
+    Expired,
 }
 
 impl From<FileError> for Stop {
@@ -59,6 +60,8 @@ fn wrong<T>(message: impl Into<String>) -> Result<T, Stop> {
 /// "run opennote-ai to see how to use it" is all an agent needs. There is no command that deletes
 /// or rewrites a note: an agent can only read, create, and add at the end.
 pub struct AgentCommands;
+
+pub struct AgentTextInput(Result<String, Stop>);
 
 const COMMAND: &str = AgentCommands::COMMAND;
 const MAX_TEXT: usize = 100_000;
@@ -83,21 +86,46 @@ impl AgentCommands {
 
     /// Runs a command; returns its exit code and what it prints.
     pub fn run(args: &[String], working_directory: &str, host: &mut dyn AgentNotes) -> (i32, String) {
+        Self::run_guarded(args, working_directory, host, &|| true)
+    }
+
+    pub fn run_guarded(args: &[String], working_directory: &str, host: &mut dyn AgentNotes, active: &dyn Fn() -> bool) -> (i32, String) {
+        Self::run_with_input(args, working_directory, host, active, None)
+    }
+
+    pub fn input_file(args: &[String]) -> Option<String> {
+        let a = Args::new(args.first()?, &args[1..]).ok()?;
+        match a.verb.as_str() {
+            "new" if a.one("--text").is_none() => a.one("--file").map(str::to_owned),
+            "add" if a.words.len() == 1 && a.one("--text").is_none() => a.one("--file").map(str::to_owned),
+            "style" if a.words.is_empty() && !a.has("--clear") && a.one("--set").is_none() => a.one("--file").map(str::to_owned),
+            _ => None,
+        }
+    }
+
+    pub fn read_input(file: &str, working_directory: &str) -> AgentTextInput {
+        AgentTextInput(read_text_file(file, working_directory))
+    }
+
+    pub fn run_with_input(
+        args: &[String], working_directory: &str, host: &mut dyn AgentNotes, active: &dyn Fn() -> bool, input: Option<AgentTextInput>,
+    ) -> (i32, String) {
         let Some(first) = args.first().filter(|a| !matches!(a.as_str(), "help" | "--help" | "-h" | "/?")) else {
             return (0, Self::guide(host));
         };
         if !host.settings().allow_agents {
             return (3, off(host.settings()));
         }
-        let mut run = || {
+        let run = || {
             let a = Args::new(first, &args[1..])?;
+            let read_input = |file: &str| input.map_or_else(|| read_text_file(file, working_directory), |input| input.0);
             match a.verb.as_str() {
                 "list" => list(host, &a),
                 "search" => search(host, &a),
                 "read" => read(host, &a),
-                "new" => new(host, &a, working_directory),
-                "add" => add(host, &a, working_directory),
-                "style" => style(host, &a, working_directory),
+                "new" => new(host, &a, working_directory, active, read_input),
+                "add" => add(host, &a, working_directory, active, read_input),
+                "style" => style(host, &a, active, read_input),
                 verb => wrong(format!("Unknown command \"{verb}\". Run {COMMAND} to see the commands.")),
             }
         };
@@ -105,6 +133,7 @@ impl AgentCommands {
             Ok(output) => (0, output),
             Err(Stop::Wrong(message)) => (2, message),
             Err(Stop::File(e)) => (1, format!("Open Note couldn't do that: {e}")),
+            Err(Stop::Expired) => (1, "Open Note didn't answer in time.".into()),
         }
     }
 
@@ -317,10 +346,12 @@ fn find<'a>(host: &'a dyn AgentNotes, key: &str) -> Result<&'a Note, Stop> {
 
 // ---------- Writing ----------
 
-fn new(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<String, Stop> {
+fn new(
+    host: &mut dyn AgentNotes, a: &Args, cwd: &str, active: &dyn Fn() -> bool, read: impl FnOnce(&str) -> Result<String, Stop>,
+) -> Result<String, Stop> {
     let title = a.one("--title").map_or_else(|| a.words.join(" "), str::to_owned);
     let title = title.trim();
-    let text = body(a, cwd)?;
+    let text = body(a, read)?;
     let color = match a.one("--color") {
         Some(name) => note_color(name)?.to_owned(),
         None => host.settings().default_color.clone(),
@@ -328,12 +359,15 @@ fn new(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<String, Stop> {
     if title.is_empty() && text.is_empty() && a.all("--image").next().is_none() {
         return wrong("Nothing to write: give --title, --text, --file or --image.");
     }
-    let pictures = save_pictures(host, a, cwd)?;
-    let note = host.create(title, &join(text, &pictures), &color);
+    let body = join(text, &save_pictures(host, a, cwd, active)?);
+    active().then_some(()).ok_or(Stop::Expired)?;
+    let note = host.create(title, &body, &color);
     Ok(format!("Created note {} \"{}\". It is on the user's screen now.", short_id(&note), note.title()))
 }
 
-fn add(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<String, Stop> {
+fn add(
+    host: &mut dyn AgentNotes, a: &Args, cwd: &str, active: &dyn Fn() -> bool, read: impl FnOnce(&str) -> Result<String, Stop>,
+) -> Result<String, Stop> {
     let [word] = &a.words[..] else {
         return wrong(format!("Which note? Example: {COMMAND} add 3f2a9c1b --text \"☐ Call Minh\""));
     };
@@ -342,24 +376,25 @@ fn add(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<String, Stop> {
     if note.is_locked {
         return wrong(format!("\"{}\" is locked: the user doesn't want it changed. Create a new note instead.", note.title()));
     }
-    let text = body(a, cwd)?;
+    let text = body(a, read)?;
     if text.is_empty() && a.all("--image").next().is_none() {
         return wrong("Nothing to add: give --text, --file or --image.");
     }
-    let pictures = save_pictures(host, a, cwd)?;
-    host.append(id, &join(text, &pictures));
+    let body = join(text, &save_pictures(host, a, cwd, active)?);
+    active().then_some(()).ok_or(Stop::Expired)?;
+    host.append(id, &body);
     let title = host.notes().iter().find(|n| n.id == id).map(Note::title).unwrap_or_default();
     Ok(format!("Added to note {shown} \"{title}\"."))
 }
 
-fn style(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<String, Stop> {
+fn style(host: &mut dyn AgentNotes, a: &Args, active: &dyn Fn() -> bool, read: impl FnOnce(&str) -> Result<String, Stop>) -> Result<String, Stop> {
     a.no_words()?;
     let style = if a.has("--clear") {
         String::new()
     } else if let Some(text) = a.one("--set") {
         text.into()
     } else if let Some(file) = a.one("--file") {
-        read_text_file(file, cwd)?
+        read(file)?
     } else {
         return Ok(current_style(host.settings()).into());
     };
@@ -368,6 +403,7 @@ fn style(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<String, Stop>
     if len16(style) > MAX_STYLE {
         return wrong(format!("The style is {} characters; keep it under {MAX_STYLE} (a few short lines).", len16(style)));
     }
+    active().then_some(()).ok_or(Stop::Expired)?;
     if let Some(error) = host.save_style(style) {
         return wrong(error);
     }
@@ -375,10 +411,10 @@ fn style(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<String, Stop>
 }
 
 /// The text to write, from --text or --file, in the note's own format.
-fn body(a: &Args, cwd: &str) -> Result<String, Stop> {
+fn body(a: &Args, read: impl FnOnce(&str) -> Result<String, Stop>) -> Result<String, Stop> {
     let text = match (a.one("--text"), a.one("--file")) {
         (Some(text), _) => text.into(),
-        (None, Some(file)) => read_text_file(file, cwd)?,
+        (None, Some(file)) => read(file)?,
         (None, None) => String::new(),
     };
     if len16(&text) > MAX_TEXT {
@@ -390,7 +426,7 @@ fn body(a: &Args, cwd: &str) -> Result<String, Stop> {
 fn read_text_file(name: &str, cwd: &str) -> Result<String, Stop> {
     let path = full_path(name, cwd)?;
     let Some(length) = file_length(&path) else { return wrong(format!("No file {}.", path.display())) };
-    // Checked before reading: a big log or binary must not freeze the notes (this runs on the UI thread).
+    // Keep a big log or binary from reading more than a note can hold.
     if length > 3 * MAX_TEXT as u64 + 3 {
         let (name, kb) = (file_name(&path), length / 1024);
         return wrong(format!("{name} is too big for a note ({kb} KB); a note holds at most {MAX_TEXT} characters."));
@@ -398,7 +434,7 @@ fn read_text_file(name: &str, cwd: &str) -> Result<String, Stop> {
     Ok(decode(&read_file(&path)?))
 }
 
-fn save_pictures(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<Vec<String>, Stop> {
+fn save_pictures(host: &mut dyn AgentNotes, a: &Args, cwd: &str, active: &dyn Fn() -> bool) -> Result<Vec<String>, Stop> {
     if a.all("--image").count() > MAX_PICTURES {
         return wrong(format!("At most {MAX_PICTURES} pictures at a time."));
     }
@@ -417,6 +453,7 @@ fn save_pictures(host: &mut dyn AgentNotes, a: &Args, cwd: &str) -> Result<Vec<S
     }
     let mut saved = vec![];
     for path in &paths {
+        active().then_some(()).ok_or(Stop::Expired)?;
         match host.save_picture(&path.to_string_lossy()) {
             Ok(relative) => saved.push(relative),
             Err(PictureError::File(e)) => return Err(Stop::File(e)),

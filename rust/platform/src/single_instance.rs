@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 use std::os::windows::fs::OpenOptionsExt;
-use std::time::Duration;
+use std::io::{Read, Write};
+use std::time::{Duration, Instant};
 
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::*;
@@ -117,17 +118,60 @@ pub struct Launch<'a> {
 /// Takes the data folder for this process, or tells the copy that has it what is wanted and returns
 /// None: quit then. The answer belongs to this thread (a mutex has an owner) and must live as long as the app.
 pub fn start(id: &str, launch: &Launch) -> Result<Option<Instance>> {
+    start_with_directory(id, launch, None)
+}
+
+pub fn start_in(directory: &Path, id: &str, launch: &Launch) -> Result<Option<Instance>> {
+    start_with_directory(id, launch, Some(directory))
+}
+
+fn start_with_directory(id: &str, launch: &Launch, directory: Option<&Path>) -> Result<Option<Instance>> {
     let (mutex, first) = unsafe {
         let mutex = Handle(CreateMutexW(None, true, &HSTRING::from(format!(r"Local\OpenNote-{id}")))?);
         (mutex, GetLastError() != ERROR_ALREADY_EXISTS)
     };
-    if first && !launch.exit {
-        return Ok(Some(Instance { mutex, names: [new_note_event(id), exit_event(id)], listening: None, data_lock: None }));
+    if first {
+        let mut instance = Instance { mutex, names: [new_note_event(id), exit_event(id)], listening: None, data_lock: None, remote_exit: None };
+        if !launch.exit {
+            if let Some(dir) = directory {
+                if let Err(error) = instance.lock_data(dir) {
+                    if sharing_violation(&error) {
+                        if let Some(file) = launch.note_file {
+                            let (owner, _) = data_owner(dir)?;
+                            if agent_pipe::send_open_file(&owner, file) {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                    return Err(error.into());
+                }
+                // Local launches still work on stores where the optional rendezvous cannot be published.
+                let _ = instance.publish_data_owner(dir, id);
+            }
+            return Ok(Some(instance));
+        }
+        if let Some(dir) = directory {
+            if !data_is_free(dir)? {
+                let (_, signal) = data_owner(dir)?;
+                if !set_event(&signal) {
+                    return Err(ERROR_NOT_READY.into());
+                }
+                let until = Instant::now() + Duration::from_secs(10);
+                while !data_is_free(dir)? {
+                    if Instant::now() >= until {
+                        return Err(ERROR_TIMEOUT.into());
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+        return Ok(None);
     }
-    let mut owned = first;
     if let (false, false, Some(file)) = (launch.resumed, launch.exit, launch.note_file) {
-        agent_pipe::send_open_file(id, file); // the running copy opens it
-    } else if !launch.resumed && !first {
+        if !agent_pipe::send_open_file(id, file) {
+            return Err(ERROR_NOT_READY.into());
+        }
+    } else if !launch.resumed {
         if launch.exit {
             if !set_event(&exit_event(id)) {
                 return Err(ERROR_NOT_READY.into());
@@ -135,14 +179,9 @@ pub fn start(id: &str, launch: &Launch) -> Result<Option<Instance>> {
             if !wait_for_exit(&mutex) {
                 return Err(ERROR_TIMEOUT.into());
             }
-            owned = true;
+            unsafe { let _ = ReleaseMutex(mutex.0); }
         } else {
             set_event(&new_note_event(id));
-        }
-    }
-    if owned {
-        unsafe {
-            let _ = ReleaseMutex(mutex.0);
         }
     }
     Ok(None)
@@ -167,6 +206,37 @@ pub struct Instance {
     mutex: Handle,
     names: [String; 2],
     listening: Option<(Handle, std::thread::JoinHandle<()>)>,
+    remote_exit: Option<Handle>,
+}
+
+fn data_lock_path(directory: &Path) -> PathBuf {
+    directory.join(".opennote.lock")
+}
+
+fn sharing_violation(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32)
+}
+
+fn data_is_free(directory: &Path) -> std::io::Result<bool> {
+    match std::fs::OpenOptions::new().write(true).share_mode(0).open(data_lock_path(directory)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) if sharing_violation(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn remote_exit_name(token: &str) -> String {
+    format!(r"Global\OpenNote-data-exit-{token}")
+}
+
+fn data_owner(directory: &Path) -> std::io::Result<(String, String)> {
+    let mut owner = String::new();
+    std::fs::File::open(directory.join(".opennote.owner"))?.take(128).read_to_string(&mut owner)?;
+    let valid = |value: &str, len| value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit());
+    let (id, token) = owner.split_once('\n').filter(|(id, token)| valid(id, 16) && valid(token, 32))
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    Ok((id.to_owned(), remote_exit_name(token)))
 }
 
 impl Instance {
@@ -174,7 +244,23 @@ impl Instance {
     pub fn lock_data(&mut self, directory: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(directory)?;
         self.data_lock = Some(std::fs::OpenOptions::new().write(true).create(true).truncate(false)
-            .share_mode(0).open(directory.join(".opennote.lock"))?);
+            .share_mode(0).open(data_lock_path(directory))?);
+        Ok(())
+    }
+
+    fn publish_data_owner(&mut self, directory: &Path, id: &str) -> std::io::Result<()> {
+        let token = opennote_core::Guid::new().to_n();
+        let remote_exit = Handle(unsafe { CreateEventW(None, false, false, &HSTRING::from(remote_exit_name(&token))) }?);
+        let temp = directory.join(format!(".opennote.owner-{token}"));
+        let mut file = std::fs::File::create_new(&temp)?;
+        let result = write!(file, "{id}\n{token}");
+        drop(file);
+        let result = result.and_then(|()| std::fs::rename(&temp, directory.join(".opennote.owner")));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        result?;
+        self.remote_exit = Some(remote_exit);
         Ok(())
     }
 
@@ -184,10 +270,13 @@ impl Instance {
         let (wanted, quit) = (event(&self.names[0])?, event(&self.names[1])?);
         let stop = Handle(unsafe { CreateEventW(None, true, false, None)? });
         let stopped = stop.clone()?;
+        let remote = self.remote_exit.as_ref().map(Handle::clone).transpose()?;
         let thread = std::thread::spawn(move || loop {
-            match unsafe { WaitForMultipleObjects(&[stopped.get(), wanted.get(), quit.get()], false, INFINITE) }.0 {
+            let handles = [stopped.get(), wanted.get(), quit.get(), remote.as_ref().map_or(HANDLE::default(), Handle::get)];
+            let count = if remote.is_some() { 4 } else { 3 };
+            match unsafe { WaitForMultipleObjects(&handles[..count], false, INFINITE) }.0 {
                 1 => new_note(),
-                2 => exit(),
+                2 | 3 => exit(),
                 _ => return,
             }
         });
@@ -356,5 +445,46 @@ mod tests {
         first.join().unwrap();
         assert!(!is_running(&id));
         drop(start(&id, &Launch::default()).unwrap().expect("free again"));
+    }
+
+    #[test]
+    fn exit_cannot_succeed_when_another_id_owns_the_data_lock() {
+        let dir = crate::win32::temp_dir("instance-exit-alias");
+        let mut first = start("TEST-exit-owner", &Launch::default()).unwrap().unwrap();
+        first.lock_data(&dir).unwrap();
+        let launch = Launch { exit: true, ..Default::default() };
+        assert!(start_with_directory("TEST-exit-alias", &launch, Some(&dir)).is_err());
+        drop(first);
+        assert!(start_with_directory("TEST-exit-alias", &launch, Some(&dir)).unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_different_instance_id_can_forward_open_and_exit_to_the_lock_owner() {
+        use crate::agent_pipe::{AgentServer, Command, Reply};
+        let dir = crate::win32::temp_dir("instance-owner");
+        let (opened, file) = channel();
+        let (ready, started) = channel();
+        let owner = dir.clone();
+        let thread = std::thread::spawn(move || {
+            let id = "A1234567890ABCDE";
+            let mut instance = start_in(&owner, id, &Launch::default()).unwrap().unwrap();
+            let (exit, quit) = channel();
+            instance.listen(|| {}, move || { let _ = exit.send(()); }).unwrap();
+            let _server = AgentServer::start(id, move |command| {
+                let _ = opened.send(command);
+                Reply { code: 0, output: String::new() }
+            }).unwrap();
+            ready.send(()).unwrap();
+            quit.recv_timeout(Duration::from_secs(20)).unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let open = Launch { note_file: Some("example.onote"), ..Default::default() };
+        assert!(start_in(&dir, "B1234567890ABCDE", &open).unwrap().is_none());
+        assert_eq!(file.recv_timeout(Duration::from_secs(5)).unwrap(), Command::OpenFile("example.onote".into()));
+        let exit = Launch { exit: true, ..Default::default() };
+        assert!(start_in(&dir, "B1234567890ABCDE", &exit).unwrap().is_none());
+        thread.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

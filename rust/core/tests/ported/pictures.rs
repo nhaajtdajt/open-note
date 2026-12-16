@@ -120,3 +120,17 @@ fn startup_preserves_an_unfinished_voice_capture() {
     assert_eq!(store.delete_unreferenced([], &[]), 0);
     assert!(pending.is_file());
 }
+
+#[test]
+fn startup_recovers_playable_audio_from_an_interrupted_wav() {
+    let dir = Folder::new();
+    let store = ImageStore::new(&dir.0);
+    let path = store.full_path(&store.new_path("wav").unwrap()).unwrap();
+    let pending = path.with_extension("wav.recording");
+    let data = [0x16, 0x28, 0xFF, 0x7F];
+    std::fs::write(&pending, [opennote_core::wave_file::header(0).as_slice(), &data].concat()).unwrap();
+    assert_eq!(store.delete_unreferenced([], &[]), 0);
+    assert_eq!(std::fs::read(&path).unwrap(), [opennote_core::wave_file::header(4).as_slice(), &data].concat());
+    assert!(!pending.exists());
+    assert_eq!(store.delete_unreferenced([], &[]), 0);
+}

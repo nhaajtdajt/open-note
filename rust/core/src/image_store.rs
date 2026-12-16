@@ -7,7 +7,7 @@ use crate::sys::FileError;
 use crate::ui;
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Read, Seek, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -17,6 +17,8 @@ pub const VOICE_FOLDER: &str = "voice";
 
 /// Video files a note takes (what Windows' own players read).
 pub const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv"];
+const REPARSE_POINT: u32 = 0x400;
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 pub fn is_video(relative_path: &str) -> bool {
     relative_path.strip_prefix(VIDEO_FOLDER).is_some_and(|r| r.starts_with('/'))
@@ -140,6 +142,23 @@ impl ImageStore {
         Ok(relative)
     }
 
+    pub fn publish_recording(&self, relative: &str) -> Result<(), FileError> {
+        let file = self.full_path(relative).filter(|_| is_voice(relative)).ok_or_else(|| FileError {
+            unauthorized: false, message: format!("Invalid recording path: {relative}"),
+        })?;
+        let pending = file.with_extension("wav.recording");
+        if file.is_file() && !pending.exists() {
+            return Ok(()); // a retry after the WAV was published but its note could not be saved
+        }
+        publish_wav(&pending, &file)
+    }
+
+    pub fn recording_saved(&self, relative: &str) {
+        if let Some(file) = self.full_path(relative).filter(|_| is_voice(relative)) {
+            let _ = fs::remove_file(file.with_extension("wav.unsaved"));
+        }
+    }
+
     /// Deletes pictures no note refers to any more (removed from a note, or the note was deleted).
     /// Run at startup only, after the notes loaded cleanly, never while notes are being edited.
     /// `other_files`: raw text of notes.json.bak and set-aside damaged notes files; pictures they mention
@@ -164,8 +183,6 @@ impl ImageStore {
                 }
             }
         }
-        const REPARSE_POINT: u32 = 0x400;
-        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const SHARE_READ_WRITE: u32 = 3;
         [FOLDER_NAME, VIDEO_FOLDER, VOICE_FOLDER].into_iter().map(|folder| {
@@ -180,11 +197,67 @@ impl ImageStore {
             files.filter_map(Result::ok).filter(|file| {
                 let name = file.file_name();
                 let Some(name) = name.to_str() else { return false };
+                if let Some(wav) = name.strip_suffix(".recording")
+                    .filter(|wav| folder == VOICE_FOLDER && is_safe_path(&format!("{folder}/{wav}")))
+                {
+                    let pending = file.path();
+                    let target = pending.with_file_name(wav);
+                    if !target.exists() {
+                        let _ = publish_wav(&pending, &target);
+                    }
+                    return false;
+                }
                 let stored_name = name.strip_suffix(".part").unwrap_or(name);
-                is_safe_path(&format!("{folder}/{stored_name}")) && delete_unless_used(&file.path(), name, &used)
+                if !is_safe_path(&format!("{folder}/{stored_name}")) {
+                    return false;
+                }
+                let path = file.path();
+                if folder == VOICE_FOLDER && stored_name == name {
+                    let marker = path.with_extension("wav.unsaved");
+                    if used.contains(name) {
+                        let _ = fs::remove_file(marker);
+                        return false;
+                    }
+                    if !matches!(fs::symlink_metadata(marker), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                        return false;
+                    }
+                }
+                delete_unless_used(&path, name, &used)
             }).count()
         }).sum()
     }
+}
+
+fn publish_wav(pending: &Path, file: &Path) -> Result<(), FileError> {
+    repair_wav(pending).map_err(|e| FileError::new(&e, pending))?;
+    // Startup cleanup must preserve the WAV until a saved note can account for it.
+    let marker = file.with_extension("wav.unsaved");
+    let protect = || fs::OpenOptions::new().write(true).create(true).truncate(false).open(&marker)?.sync_all();
+    protect().map_err(|e| FileError::new(&e, &marker))?;
+    crate::sys::move_new_file(pending, file)
+}
+
+fn repair_wav(pending: &Path) -> io::Result<()> {
+    use crate::wave_file::{header, HEADER_SIZE};
+    let mut file = fs::OpenOptions::new().read(true).write(true).share_mode(0).custom_flags(OPEN_REPARSE_POINT).open(pending)?;
+    let meta = file.metadata()?;
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 {
+        return Err(invalid());
+    }
+    let bytes = meta.len().checked_sub(HEADER_SIZE as u64).and_then(|n| i32::try_from(n & !1).ok())
+        .filter(|n| *n > 0).ok_or_else(invalid)?;
+    let mut found = [0; HEADER_SIZE];
+    file.read_exact(&mut found)?;
+    let fixed = header(bytes);
+    if found[..4] != fixed[..4] || found[8..40] != fixed[8..40] {
+        return Err(invalid());
+    }
+    if found != fixed {
+        file.rewind()?;
+        file.write_all(&fixed)?;
+    }
+    file.sync_all()
 }
 
 /// A file in use (e.g. open in a viewer) or read-only stays; next start tries again.
