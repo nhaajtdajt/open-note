@@ -190,23 +190,15 @@ impl App {
         }).ok();
         self._agents = AgentServer::start_deadlined(id, answer_agent).ok();
 
-        let read_failed = self.notes.settings.read_failed;
-        let seen = |x: &mut AppSettings| x.whats_new_seen = NoteManager::WHATS_NEW_ID.into();
         // Someone who just installed Open Note sees how to use it before anything else.
         if self.notes.is_first_run() {
             self.notes.create_welcome_note();
             later(App::toggle_help);
             // A new install already has everything: no "what's new" note later.
-            if !read_failed {
-                self.notes.settings.update(&self.data_directory, seen);
+            if !self.notes.settings.read_failed {
+                self.notes.settings.update(&self.data_directory, |x| x.whats_new_seen = NoteManager::WHATS_NEW_ID.into());
             }
-        }
-        // After an update, once: a note saying what changed. Only when settings.json has
-        // remembered it, so it can't come back (even after the note is deleted).
-        else if !read_failed
-            && self.notes.settings.whats_new_seen != NoteManager::WHATS_NEW_ID
-            && self.notes.settings.update(&self.data_directory, seen).is_none()
-        {
+        } else {
             self.notes.create_whats_new_note();
         }
         if let Some(file) = self.note_file.take() {
@@ -682,6 +674,57 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("opennote-app-test-{}", Guid::new().to_n()));
         run::install(App::scripted(folder.clone()));
         folder
+    }
+
+    #[test]
+    fn whats_new_tabs_are_saved_once_in_language_order() {
+        use opennote_core::StoreData;
+        let tabs = [
+            ("en", "English"), ("vi", "Tiếng Việt"), ("zh", "中文"), ("es", "Español"),
+            ("ja", "日本語"), ("ko", "한국어"), ("fr", "Français"),
+        ];
+        let folder = test_app();
+        for (language, title) in tabs {
+            let dir = folder.join(language);
+            let mut store = NoteStore::new(&dir);
+            store.save(&StoreData::default()).unwrap();
+            let (mut settings, _) = AppSettings::load(&dir);
+            assert!(settings.update(&dir, |s| s.ui_language = language.into()).is_none());
+            run::install(App::scripted(dir.clone()));
+            let previous_language = texts::current();
+            run::with(|app: &mut App| app.notes.create_whats_new_note());
+            assert_eq!(texts::current(), previous_language);
+
+            let data = store.load().unwrap();
+            assert_eq!(data.notes.len(), tabs.len());
+            assert_eq!(data.groups.len(), 1);
+            let group = &data.groups[0];
+            let headings: Vec<_> = group.notes.iter().map(|id| data.note(*id).unwrap().heading.as_str()).collect();
+            assert_eq!(headings, tabs.map(|(_, title)| title));
+            let active = data.note(group.active).unwrap();
+            assert_eq!(active.heading, title);
+            assert!(active.width > 0 && active.height > 0);
+            assert!(data.notes.iter().all(|n| !n.is_important && n.color == active.color
+                && (n.width, n.height, n.font_size) == (active.width, active.height, active.font_size)));
+            assert_eq!(AppSettings::load(&dir).0.whats_new_seen, NoteManager::WHATS_NEW_ID);
+
+            run::with(|app: &mut App| {
+                for &id in &group.notes {
+                    assert_eq!(app.notes.window(id).is_some_and(|w| w.win.visible()), id == group.active);
+                }
+                app.notes.create_whats_new_note();
+                assert_eq!(app.notes.notes().len(), tabs.len());
+                app.notes.delete_forever(group.active);
+                app.notes.shutdown();
+            });
+            run::install(App::scripted(dir.clone()));
+            run::with(|app: &mut App| {
+                app.notes.create_whats_new_note();
+                assert_eq!(app.notes.notes().len(), tabs.len() - 1);
+                assert_eq!(app.notes.tabs(group.notes.iter().copied().find(|id| *id != group.active).unwrap()).len(), tabs.len() - 1);
+            });
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

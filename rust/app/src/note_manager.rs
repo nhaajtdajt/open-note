@@ -10,8 +10,8 @@ use crate::views::archive_bin_window::ArchiveBinWindow;
 use crate::views::note_window::{self, spelling::Spelling, NoteWindow};
 use crate::views::pick_notes_window;
 use opennote_core::note_visibility::{self, FocusAction};
-use opennote_core::ui::{t, t_with};
-use opennote_core::{note_file, note_tabs, AppSettings, DateTime, FileError, Guid, ImageStore, Note, NoteState, NoteStore, StoreData};
+use opennote_core::ui::t;
+use opennote_core::{note_file, note_tabs, translations, AppSettings, DateTime, FileError, Guid, ImageStore, Language, Note, NoteState, NoteStore, StoreData};
 use opennote_platform::win32;
 use opennote_ui::gfx::{Canvas, Size};
 use opennote_ui::{input, later, time, Event, PixelPoint, PixelRect, WinId};
@@ -339,10 +339,46 @@ impl NoteManager {
         self.create_note(NewNote { text, heading: t("Welcome to Open Note").into(), ..Default::default() });
     }
 
-    /// Once after an update: what changed, in a bigger note in the middle of the screen.
+    /// Once after an update: one window with a tab for every translation.
     pub fn create_whats_new_note(&mut self) {
-        let heading = t("Open Note has been updated").into();
-        self.create_note(NewNote { text: whats_new_text(), heading, activate: false, centered: Some(Size::new(400.0, 560.0)), ..Default::default() });
+        if self.settings.read_failed || self.settings.whats_new_seen == Self::WHATS_NEW_ID
+            || self.settings.update(&self.store.directory, |s| s.whats_new_seen = Self::WHATS_NEW_ID.into()).is_some()
+        {
+            return;
+        }
+
+        let display = self.settings.display_language();
+        let mut active = None;
+        let mut tabs = Vec::with_capacity(Language::all().len());
+        for (index, language) in Language::all().iter().enumerate() {
+            let heading = if language.code == "zh" { "中文" } else { language.native_name };
+            let note = Note {
+                heading: heading.into(),
+                text: whats_new_text(index),
+                color: self.settings.default_color.clone(),
+                opacity: self.settings.default_opacity,
+                font: self.settings.default_font,
+                ..Default::default()
+            };
+            let id = note.id;
+            self.data.notes.push(note);
+            if let Some(&previous) = tabs.last() {
+                note_tabs::merge(&mut self.data, id, previous);
+            }
+            tabs.push(id);
+            if language == display {
+                active = Some(id);
+            }
+        }
+        let active = active.unwrap_or(tabs[0]);
+        note_tabs::activate(&mut self.data, active);
+        self.open_window(active, false, None, Some(Size::new(680.0, 400.0)));
+        let spot = self.spot(active);
+        for tab in tabs.into_iter().filter(|&id| id != active) {
+            self.take_place(spot, tab);
+        }
+        self.changed();
+        self.save_now();
     }
 
     /// After your languages change: spell check (and its dictionary) follow them in every open note.
@@ -708,19 +744,19 @@ fn save_in(ms: f64) {
     time::timer(SAVE, ms, |a: &mut App| a.notes.save_now());
 }
 
-fn whats_new_text() -> String {
-    let email = "nhatdat2905@gmail.com";
+fn whats_new_text(language_index: usize) -> String {
+    let translate = |english: &'static str| translations::find(english, language_index).unwrap_or(english);
     let news = [
-        t("Tabs: hold one note over another and let go to group them. Each keeps its title, color and mark. Drag a tab out to separate it.").into(),
-        t("Voice: click the mic next to the pin or press Ctrl+Shift+R to record. Use the player in the note to listen again.").into(),
-        t("Videos: drop a video file onto a note to play it there.").into(),
-        t("Strikethrough: select any text and press Ctrl+Shift+X.").into(),
-        t_with("Open Note now runs on Rust. It’s much lighter and faster, but this new version may still crash. If anything breaks, email me right away at {0}", &[email]),
-        t("Open Note is nearing 1,000 downloads. Thank you! 🎉").into(),
-        t_with("A fun question for France: why so many downloads there? If you’re in France, tell me at {0}", &[email]),
+        "Tabs: hold one note over another and let go to group them. Each keeps its title, color and mark. Drag a tab out to separate it.",
+        "Voice: click the mic next to the pin or press Ctrl+Shift+R to record. Use the player in the note to listen again.",
+        "Videos: drop a video file onto a note to play it there.",
+        "Strikethrough: select any text and press Ctrl+Shift+X.",
+        "Open Note now runs on Rust. It’s much lighter and faster, but this new version may still crash. If anything breaks, email me right away at {0}",
+        "Open Note is nearing 1,000 downloads. Thank you! 🎉",
+        "A fun question for France: why so many downloads there? If you’re in France, tell me at {0}",
     ];
-    let lines = news.map(|n| format!("• {n}\r\n")).concat();
-    format!("{lines}\r\n{}", t("You can delete this note: it won't come back."))
+    let lines = news.map(|n| format!("• {}\r\n", translate(n))).concat();
+    format!("{lines}\r\n{}", translate("You can delete this note: it won't come back.")).replace("{0}", "nhatdat2905@gmail.com")
 }
 
 fn welcome_text(s: &AppSettings) -> String {
@@ -732,19 +768,12 @@ fn welcome_text(s: &AppSettings) -> String {
 
 #[test]
 fn whats_new_is_localized_and_has_the_contact_address() {
-    use opennote_core::{ui, Language};
-    let previous = ui::current();
-    let texts: Vec<_> = Language::all().iter().map(|language| {
-        ui::use_language(language);
-        (t("Open Note has been updated"), whats_new_text())
-    }).collect();
-    ui::use_language(previous);
-
+    let texts: Vec<_> = (0..Language::all().len()).map(whats_new_text).collect();
     assert_eq!(texts.len(), 7);
-    assert_eq!(texts.iter().map(|(heading, _)| heading).collect::<HashSet<_>>().len(), 7);
     let mut points: [HashSet<&str>; 8] = Default::default();
-    for (_, text) in &texts {
+    for (index, text) in texts.iter().enumerate() {
         assert_eq!(text.matches("nhatdat2905@gmail.com").count(), 2);
+        assert!(text.ends_with(translations::find("You can delete this note: it won't come back.", index).unwrap()));
         let lines: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
         assert_eq!(lines.len(), 8);
         for (translations, line) in points.iter_mut().zip(lines) {
