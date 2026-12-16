@@ -52,6 +52,7 @@ pub struct NoteManager {
     dirty: bool,
     save_failure_reported: bool,
     last_save_error: String,
+    recordings_to_save: Vec<String>,
     #[cfg(test)]
     save: fn(&NoteStore, &StoreData) -> Result<(), FileError>,
     picker: WinId,
@@ -87,6 +88,7 @@ impl NoteManager {
             dirty: false,
             save_failure_reported: false,
             last_save_error: String::new(),
+            recordings_to_save: Vec::new(),
             #[cfg(test)]
             save: NoteStore::save,
             picker: WinId::NONE,
@@ -380,7 +382,26 @@ impl NoteManager {
 
     /// Opens an .onote file as a new note (its pictures are copied into this data folder), at the mouse, in front.
     pub fn import_note(&mut self, file: &[u8]) -> Result<Guid, FileError> {
-        let mut note = note_file::from_onote(file, |bytes, extension| self.images.save(bytes, extension))?;
+        self.import_note_guarded(file, &|| true).map(|id| id.expect("import was not cancelled"))
+    }
+
+    pub(crate) fn import_note_guarded(&mut self, file: &[u8], active: &dyn Fn() -> bool) -> Result<Option<Guid>, FileError> {
+        let mut paths = Vec::new();
+        let note = note_file::from_onote(file, |bytes, extension| {
+            let path = self.images.save(bytes, extension)?;
+            paths.push(path.clone());
+            Ok(path)
+        });
+        let active = active();
+        if note.is_err() || !active {
+            for path in paths.iter().filter_map(|path| self.images.full_path(path)) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        if !active {
+            return Ok(None);
+        }
+        let mut note = note?;
         let at = at_the_mouse();
         if note.width > 0 && note.height > 0 {
             (note.x, note.y) = (at.x, at.y); // its saved size, brought fully on screen when it opens
@@ -389,7 +410,7 @@ impl NoteManager {
         self.data.notes.push(note);
         self.open_window(id, true, Some(at), None);
         self.changed();
-        Ok(id)
+        Ok(Some(id))
     }
 
     /// Adds lines at the end of a note; an open note shows them right away.
@@ -616,6 +637,11 @@ impl NoteManager {
         }
     }
 
+    pub fn recording_added(&mut self, path: String) {
+        self.recordings_to_save.push(path);
+        self.note_moved();
+    }
+
     /// Opens a note's window, shows it and, with `activate`, gives it the keyboard.
     fn open_window(&mut self, note: Guid, activate: bool, spawn: Option<PixelPoint>, centered: Option<Size>) {
         if !self.windows.contains_key(&note) {
@@ -653,12 +679,25 @@ impl NoteManager {
 
     fn save_now(&mut self) {
         time::cancel(SAVE);
-        #[cfg(test)]
-        let result = (self.save)(&self.store, &self.data);
-        #[cfg(not(test))]
-        let result = self.store.save(&self.data);
+        let recordings = self.recordings_to_save.iter().try_for_each(|path| self.images.publish_recording(path));
+        let result = recordings.and_then(|()| {
+            #[cfg(test)]
+            { (self.save)(&self.store, &self.data) }
+            #[cfg(not(test))]
+            { self.store.save(&self.data) }
+        });
         match result {
-            Ok(()) => (self.dirty, self.save_failure_reported) = (false, false),
+            Ok(()) => {
+                if !self.recordings_to_save.is_empty() {
+                    let saved: HashSet<_> = self.data.notes.iter().flat_map(|n| opennote_core::image_store::referenced(&n.text)).collect();
+                    for path in self.recordings_to_save.drain(..) {
+                        if saved.contains(path.as_str()) {
+                            self.images.recording_saved(&path);
+                        }
+                    }
+                }
+                (self.dirty, self.save_failure_reported) = (false, false);
+            }
             Err(e) => {
                 self.last_save_error = e.message;
                 // Keep the data in memory and retry; tell the user once rather than on every keystroke.

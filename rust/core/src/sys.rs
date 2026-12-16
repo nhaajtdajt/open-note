@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 use std::ptr::null;
 
 #[repr(C)]
@@ -72,6 +72,7 @@ extern "system" {
         exclude: *const c_void,
         reserved: *const c_void,
     ) -> i32;
+    fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
 }
 
 #[link(name = "ole32")]
@@ -215,20 +216,20 @@ pub(crate) fn move_file(source: &Path, destination: &Path) -> Result<(), FileErr
     fs::rename(source, destination).map_err(|e| FileError::without_path(&e))
 }
 
+pub(crate) fn move_new_file(source: &Path, destination: &Path) -> Result<(), FileError> {
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    let (source, destination) = (swap_path(source)?, swap_path(destination)?);
+    if unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+        Ok(())
+    } else {
+        Err(FileError::without_path(&io::Error::last_os_error()))
+    }
+}
+
 /// `File.Replace(source, destination, backup, ignoreMetadataErrors: true)`.
 pub(crate) fn replace_file(source: &Path, destination: &Path, backup: &Path) -> Result<(), FileError> {
     const REPLACEFILE_IGNORE_MERGE_ERRORS: u32 = 0x2;
-    let wide = |path: &Path| -> Result<Vec<u16>, FileError> {
-        let units = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-        let raw = units(path);
-        if raw.len() <= 260 {
-            return Ok(raw);
-        }
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        let resolved = fs::canonicalize(parent).map_err(|e| FileError::new(&e, parent))?;
-        Ok(units(&resolved.join(path.file_name().unwrap_or_default())))
-    };
-    let (source, destination, backup) = (wide(source)?, wide(destination)?, wide(backup)?);
+    let (source, destination, backup) = (swap_path(source)?, swap_path(destination)?, swap_path(backup)?);
     // SAFETY: three null-terminated paths that live through the call.
     let ok =
         unsafe { ReplaceFileW(destination.as_ptr(), source.as_ptr(), backup.as_ptr(), REPLACEFILE_IGNORE_MERGE_ERRORS, null(), null()) };
@@ -236,6 +237,38 @@ pub(crate) fn replace_file(source: &Path, destination: &Path, backup: &Path) -> 
         Ok(())
     } else {
         Err(FileError::without_path(&io::Error::last_os_error()))
+    }
+}
+
+fn swap_path(path: &Path) -> Result<Vec<u16>, FileError> {
+    let absolute = std::path::absolute(path).map_err(|e| FileError::new(&e, path))?;
+    let mut wide: Vec<_> = absolute.as_os_str().encode_wide().chain([0]).collect();
+    if wide.len() > 260 {
+        let prefix = match absolute.components().next() {
+            Some(Component::Prefix(p)) => p.kind(),
+            _ => return Ok(wide),
+        };
+        // Extended syntax avoids MAX_PATH without asking the SMB server to resolve each ancestor.
+        match prefix {
+            Prefix::UNC(..) => { wide.splice(..2, r"\\?\UNC\".encode_utf16()); }
+            Prefix::Disk(_) => { wide.splice(..0, r"\\?\".encode_utf16()); }
+            _ => {}
+        }
+    }
+    Ok(wide)
+}
+
+#[cfg(test)]
+mod swap_path_tests {
+    use super::*;
+
+    #[test]
+    fn long_unc_swap_paths_need_no_file_or_ancestor_lookup() {
+        let rest = format!(r"server\share\{}\{}\notes.json", "a".repeat(150), "b".repeat(150));
+        let path = format!(r"\\{rest}");
+        let result = swap_path(Path::new(&path)).unwrap();
+        assert_eq!(String::from_utf16(&result[..result.len() - 1]).unwrap(), format!(r"\\?\UNC\{rest}"));
+        assert_eq!(swap_path(Path::new("notes.json")).unwrap(), swap_path(&std::env::current_dir().unwrap().join("notes.json")).unwrap());
     }
 }
 

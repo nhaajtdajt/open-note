@@ -96,6 +96,11 @@ impl<A> Clone for Host<A> {
 }
 
 impl<A: Application> Host<A> {
+    #[cfg(test)]
+    pub(super) fn for_test() -> Self {
+        Self { win: WinId::NONE, resized: |_, _| {}, muted: true }
+    }
+
     pub fn changed(self, app: &mut A, size: bool) {
         if size {
             (self.resized)(app, self.win);
@@ -125,12 +130,22 @@ thread_local! {
 
 type PreviewJob = Box<dyn FnOnce() + Send>;
 
-fn preview_queue() -> Option<&'static mpsc::Sender<PreviewJob>> {
-    static QUEUE: OnceLock<Option<mpsc::Sender<PreviewJob>>> = OnceLock::new();
-    QUEUE.get_or_init(|| {
+#[derive(Clone, Copy)]
+pub(super) enum Preview { Picture, Video, Voice }
+
+fn preview_queue(kind: Preview) -> Option<&'static mpsc::Sender<PreviewJob>> {
+    static PICTURES: OnceLock<Option<mpsc::Sender<PreviewJob>>> = OnceLock::new();
+    static VIDEOS: OnceLock<Option<mpsc::Sender<PreviewJob>>> = OnceLock::new();
+    static VOICES: OnceLock<Option<mpsc::Sender<PreviewJob>>> = OnceLock::new();
+    let (queue, workers) = match kind {
+        Preview::Picture => (&PICTURES, 1),
+        Preview::Video => (&VIDEOS, 2),
+        Preview::Voice => (&VOICES, 1),
+    };
+    queue.get_or_init(|| {
         let (send, receive) = mpsc::channel::<PreviewJob>();
         let receive = Arc::new(Mutex::new(receive));
-        let workers = (0..2).filter(|_| {
+        let workers = (0..workers).filter(|_| {
             let receive = receive.clone();
             std::thread::Builder::new().name("Attachment preview".into()).spawn(move || loop {
                 let next = receive.lock().unwrap().recv();
@@ -146,7 +161,7 @@ fn preview_queue() -> Option<&'static mpsc::Sender<PreviewJob>> {
 pub(super) struct Live<T> {
     pub id: u64,
     pub state: Rc<RefCell<T>>,
-    preview: Option<Arc<()>>,
+    preview: Arc<()>,
 }
 
 fn next_id() -> u64 {
@@ -159,18 +174,18 @@ impl<T: 'static> Live<T> {
         let state = Rc::new(RefCell::new(state));
         let erased: Rc<dyn Any> = state.clone();
         VIEWS.with(|views| views.borrow_mut().insert(id, Rc::downgrade(&erased)));
-        Self { id, state, preview: None }
+        Self { id, state, preview: Arc::default() }
     }
 
-    pub fn queue_preview(&mut self, run: impl FnOnce(u64) + Send + 'static) {
-        let Some(queue) = preview_queue() else { return };
-        let alive: sync::Weak<()> = Arc::downgrade(self.preview.get_or_insert_with(Arc::default));
+    pub fn queue_preview(&self, kind: Preview, run: impl FnOnce(u64) + Send + 'static) -> bool {
+        let Some(queue) = preview_queue(kind) else { return false };
+        let alive: sync::Weak<()> = Arc::downgrade(&self.preview);
         let id = self.id;
-        let _ = queue.send(Box::new(move || {
+        queue.send(Box::new(move || {
             if alive.strong_count() > 0 {
                 run(id);
             }
-        }));
+        })).is_ok()
     }
 }
 
@@ -471,21 +486,27 @@ mod tests {
         let gate = Arc::new(sync::Barrier::new(3));
         let (send, receive) = mpsc::channel();
         let views: Vec<_> = (0..6).map(|i| {
-            let mut live = Live::new(());
+            let live = Live::new(());
             let (send, gate) = (send.clone(), gate.clone());
-            live.queue_preview(move |_| {
+            assert!(live.queue_preview(Preview::Video, move |_| {
                 send.send(i).unwrap();
                 if i < 2 {
                     gate.wait();
                 }
-            });
+            }));
             live
         }).collect();
         let wait = Duration::from_secs(5);
         let mut started = [receive.recv_timeout(wait).unwrap(), receive.recv_timeout(wait).unwrap()];
         started.sort();
         let third = receive.try_recv();
+        let (voiced, voice) = mpsc::channel();
+        let recording = Live::new(());
+        let submitted = recording.queue_preview(Preview::Voice, move |_| { let _ = voiced.send(()); });
+        let ready = voice.recv_timeout(wait);
         gate.wait();
+        assert!(submitted);
+        assert_eq!(ready, Ok(()), "stalled video previews cannot occupy the audio worker");
         assert_eq!(started, [0, 1]);
         assert_eq!(third, Err(mpsc::TryRecvError::Empty));
         for _ in 2..views.len() {

@@ -3,6 +3,7 @@
 use crate::note_manager::NoteManager;
 use crate::tray::Tray;
 use crate::views::{api_keys_window, help_window, language_pick_window, notes_list_window, View};
+use crate::views::note_window::menus::Exports;
 use opennote_core::{
     note_file, ui as texts, AgentCommands, AgentNotes, AiCorrector, AppIdentity, AppSettings, FileError, Guid, HotkeyGesture, Language, Note,
     NoteStore, PictureError,
@@ -11,7 +12,7 @@ use opennote_platform::agent_pipe::{AgentServer, Command, Reply};
 use opennote_platform::hotkeys::Hotkeys;
 use opennote_platform::single_instance::{self, Instance, Launch};
 use opennote_platform::speech::Speech;
-use opennote_platform::system::{self, SessionEnd};
+use opennote_platform::system::SessionEnd;
 use opennote_platform::{dialogs, memory, packaging, shortcut, startup};
 use opennote_ui::gfx::Canvas;
 use opennote_ui::{later, outside, post, quit, time, Application, Event, WinId};
@@ -36,6 +37,7 @@ pub struct App {
     hotkeys: Option<Hotkeys>,
     _session: Option<SessionEnd>,
     _agents: Option<AgentServer>,
+    pub(crate) exports: Exports,
     /// The windows that aren't notes. One is taken out while it handles an event, so it can be given the app.
     views: HashMap<WinId, Box<dyn View>>,
     notes_list: WinId,
@@ -56,7 +58,7 @@ pub struct App {
 pub fn start(args: Vec<String>) -> i32 {
     let resumed = args.iter().any(|a| a == "--resume");
     if resumed {
-        // Started as Windows began ending the session (see `session_ending`). If the PC really shuts
+        // Started by a previous version as Windows began ending the session. If the PC really shuts
         // down, this window-less process simply ends with it; if the shutdown was cancelled, it
         // carries on after a pause and becomes Open Note again.
         std::thread::sleep(RESUME_DELAY);
@@ -71,7 +73,7 @@ pub fn start(args: Vec<String>) -> i32 {
     // "--exit" asks it to save and quit (used when updating the app).
     let file = note_file.as_ref().map(|f| f.to_string_lossy());
     let launch = Launch { exit: args.iter().any(|a| a == "--exit"), resumed, note_file: file.as_deref() };
-    let mut instance = match single_instance::start(&id, &launch) {
+    let mut instance = match single_instance::start_in(&data, &id, &launch) {
         Ok(Some(instance)) => instance,
         Ok(None) => return 0,
         Err(_) if launch.exit => return 1,
@@ -80,10 +82,6 @@ pub fn start(args: Vec<String>) -> i32 {
             return 1;
         }
     };
-    if let Err(e) = instance.lock_data(&data) {
-        crate::couldnt_start(&e.to_string(), &data);
-        return 1;
-    }
     let heard = instance.listen(
         || {
             post(|a: &mut App| {
@@ -115,6 +113,7 @@ pub fn start(args: Vec<String>) -> i32 {
             hotkeys: None,
             _session: None,
             _agents: None,
+            exports: Exports::default(),
             views: HashMap::new(),
             notes_list: WinId::NONE,
             help: WinId::NONE,
@@ -149,6 +148,7 @@ impl App {
         Self {
             custom_data_directory: true, data_directory, ai: Arc::new(notes.settings.create_ai_corrector()), notes,
             speech: Speech::default(), tray: None, hotkeys: None, _session: None, _agents: None,
+            exports: Exports::default(),
             views: HashMap::new(), notes_list: WinId::NONE, help: WinId::NONE, api_keys: WinId::NONE,
             active: false, note_file: None, settings_error: None, save_warnings: 0, _instance: instance,
         }
@@ -182,13 +182,10 @@ impl App {
         self.configure_start_with_windows();
         let warning = self.settings_error.take();
         self.register_hotkeys(warning);
-        self._session = SessionEnd::watch(|| {
-            opennote_ui::run::try_with(App::session_ending).unwrap_or_else(|| {
-                post(|a: &mut App| { a.save_before_exit(); });
-                false
-            })
+        self._session = SessionEnd::watch(|| save_for_session_end(Duration::from_secs(3))).ok();
+        self._agents = AgentServer::start_guarded(id, |command, request| {
+            answer_agent(command, request.deadline, move || request.active())
         }).ok();
-        self._agents = AgentServer::start_deadlined(id, answer_agent).ok();
 
         let read_failed = self.notes.settings.read_failed;
         let seen = |x: &mut AppSettings| x.whats_new_seen = NoteManager::WHATS_NEW_ID.into();
@@ -435,17 +432,24 @@ impl App {
 
     /// Opens an .onote file as a new note; says so on the tray icon when it can't.
     pub fn open_note_file(&mut self, path: &Path) {
-        let read = || -> Result<Vec<u8>, FileError> {
-            let not_one = || FileError { unauthorized: false, message: t("This isn't an Open Note file.").into() };
-            if std::fs::metadata(path).map_err(|e| FileError::new(&e, path))?.len() > note_file::MAX_BYTES {
-                return Err(not_one());
+        self.open_note_bytes(path, read_note_file(path), None);
+    }
+
+    fn open_note_bytes(&mut self, path: &Path, file: Result<Option<Vec<u8>>, FileError>, active: Option<&dyn Fn() -> bool>) -> bool {
+        let result = file.and_then(|bytes| {
+            let bytes = bytes.ok_or_else(|| FileError {
+                unauthorized: false, message: t("This isn't an Open Note file.").into(),
+            })?;
+            match active {
+                Some(active) => self.notes.import_note_guarded(&bytes, active),
+                None => self.notes.import_note(&bytes).map(Some),
             }
-            std::fs::read(path).map_err(|e| FileError::new(&e, path))
-        };
-        if let Err(e) = read().and_then(|bytes| self.notes.import_note(&bytes)) {
+        });
+        if let Err(e) = &result {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             self.warn(&t_with("Couldn't open {0}", &[&name]), &e.message);
         }
+        result.is_ok_and(|opened| opened.is_some())
     }
 
     /// Tray menu: pick an .onote file and open it as a note.
@@ -496,6 +500,9 @@ impl App {
     /// The tray's Exit and the quit shortcut. When the notes can't be saved (full disk, folder not
     /// writable), ask before quitting would lose the latest changes.
     pub fn quit_from_user(&mut self) {
+        if self.exports.finish(Self::quit_from_user) {
+            return;
+        }
         self.notes.finish_inputs();
         match self.notes.try_save() {
             Ok(()) => self.exit(),
@@ -519,12 +526,18 @@ impl App {
     }
 
     fn exit_from_signal(&mut self) {
+        if self.exports.finish(Self::exit_from_signal) {
+            return;
+        }
         if self.save_before_exit() {
             self.exit();
         }
     }
 
     pub fn exit(&mut self) {
+        if self.exports.finish(Self::exit) {
+            return;
+        }
         self.speech.stop();
         self.notes.shutdown();
         self._agents = None;
@@ -532,17 +545,27 @@ impl App {
         self.tray = None;
         quit();
     }
+}
 
-    /// Windows asks whether the session may end. Another app may then block the shutdown and the PC
-    /// just goes to sleep instead: save, and leave a helper behind that restarts Open Note then.
-    fn session_ending(&mut self) -> bool {
-        if !self.save_before_exit() {
-            return false;
+fn read_note_file(path: &Path) -> Result<Option<Vec<u8>>, FileError> {
+    use std::io::Read;
+    let read = || {
+        let file = std::fs::File::open(path)?;
+        if file.metadata()?.len() > note_file::MAX_BYTES {
+            return Ok(None);
         }
-        self.exit();
-        system::leave_resume_helper(&self.data_directory.to_string_lossy());
-        true
-    }
+        let mut bytes = Vec::new();
+        file.take(note_file::MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        Ok((bytes.len() as u64 <= note_file::MAX_BYTES).then_some(bytes))
+    };
+    read().map_err(|e| FileError::new(&e, path))
+}
+
+fn save_for_session_end(wait: Duration) -> bool {
+    // The shutdown window has its own thread, so a busy UI can finish its handler before saving.
+    let (answer, answered) = mpsc::channel();
+    post(move |a: &mut App| { let _ = answer.send(a.save_before_exit()); });
+    answered.recv_timeout(wait).unwrap_or(false)
 }
 
 impl Application for App {
@@ -591,26 +614,55 @@ impl Application for App {
 
 // ---------- AI agents on this PC (Services/AgentServer.cs) ----------
 
-/// On the pipe's thread: the UI thread does it, this one waits for the answer.
-fn answer_agent(command: Command, deadline: Instant) -> Reply {
+/// On the pipe's thread: read input before asking the UI to apply the command.
+fn answer_agent(command: Command, deadline: Instant, connected: impl Fn() -> bool + Send + 'static) -> Reply {
+    let timed_out = || Reply { code: 1, output: "Open Note didn't answer in time.".into() };
+    let wait = || deadline.saturating_duration_since(Instant::now());
+    let mut note_file = None;
+    let mut text_input = None;
+    match &command {
+        Command::OpenFile(path) if connected() && !wait().is_zero() => {
+            note_file = Some(read_note_file(Path::new(path)));
+        }
+        Command::Run { args, cwd } if args.iter().any(|arg| arg == "--file") => {
+            if let Some(file) = AgentCommands::input_file(args) {
+                let (send, answer) = mpsc::channel();
+                let args = args.clone();
+                post(move |a: &mut App| {
+                    let refused = (!a.notes.settings.allow_agents).then(|| {
+                        let (code, output) = AgentCommands::run(&args, "", a);
+                        Reply { code, output }
+                    });
+                    let _ = send.send(refused);
+                });
+                match answer.recv_timeout(wait()) {
+                    Ok(Some(reply)) => return reply,
+                    Ok(None) if connected() && !wait().is_zero() => text_input = Some(AgentCommands::read_input(&file, cwd)),
+                    _ => return timed_out(),
+                }
+            }
+        }
+        _ => {}
+    }
     let (answer, answered) = mpsc::channel();
     post(move |a: &mut App| {
-        if Instant::now() >= deadline {
+        let active = || Instant::now() < deadline && connected();
+        if !active() {
             return;
         }
         let reply = match command {
             Command::OpenFile(file) => {
-                a.open_note_file(Path::new(&file));
-                Reply { code: 0, output: String::new() }
+                let opened = note_file.is_some_and(|bytes| a.open_note_bytes(Path::new(&file), bytes, Some(&active)));
+                Reply { code: i32::from(!opened), output: String::new() }
             }
             Command::Run { args, cwd } => {
-                let (code, output) = AgentCommands::run(&args, &cwd, a);
+                let (code, output) = AgentCommands::run_with_input(&args, &cwd, a, &active, text_input);
                 Reply { code, output }
             }
         };
         let _ = answer.send(reply);
     });
-    answered.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| Reply { code: 1, output: "Open Note didn't answer in time.".into() })
+    answered.recv_timeout(wait()).unwrap_or_else(|_| timed_out())
 }
 
 impl AgentNotes for App {
@@ -705,6 +757,61 @@ mod tests {
     }
 
     #[test]
+    fn session_vote_waits_until_a_busy_ui_saves_its_latest_edit() {
+        let folder = test_app();
+        let (result, vote) = mpsc::channel();
+        let id = run::with(|app: &mut App| {
+            let id = app.notes.create_note(crate::note_manager::NewNote { activate: false, ..Default::default() });
+            app.notes.append_text(id, "last edit");
+            std::thread::spawn(move || { let _ = result.send(save_for_session_end(Duration::from_secs(3))); });
+            assert!(vote.recv_timeout(Duration::from_millis(50)).is_err());
+            id
+        });
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            run::pump();
+            match vote.try_recv() {
+                Ok(saved) => { assert!(saved); break }
+                Err(mpsc::TryRecvError::Empty) => assert!(Instant::now() < until),
+                Err(error) => panic!("{error}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(NoteStore::new(&folder).load().unwrap().note(id).unwrap().text, "last edit");
+        run::with(|app: &mut App| app.notes.shutdown());
+        run::pump();
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn exit_cannot_succeed_until_a_finished_recording_is_published() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = test_app();
+        let store = NoteStore::new(&folder);
+        let images = opennote_core::ImageStore::new(&folder);
+        let path = images.new_path("wav").unwrap();
+        let file = images.full_path(&path).unwrap();
+        let pending = file.with_extension("wav.recording");
+        let wav = [opennote_core::wave_file::header(4).as_slice(), &[1, 2, 3, 4]].concat();
+        fs::write(&pending, &wav).unwrap();
+        let held = fs::OpenOptions::new().write(true).share_mode(0).open(&pending).unwrap();
+        run::with(|app: &mut App| {
+            let text = opennote_core::image_store::line(&path);
+            app.notes.create_note(crate::note_manager::NewNote { text, activate: false, ..Default::default() });
+            app.notes.recording_added(path);
+            assert!(!app.save_before_exit());
+            assert!(!store.file_path().exists());
+            drop(held);
+            assert!(app.save_before_exit());
+            assert!(store.file_path().exists());
+            assert_eq!(fs::read(file).unwrap(), wav);
+            app.notes.shutdown();
+        });
+        run::pump();
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn an_agent_request_expires_while_the_ui_is_busy() {
         let folder = test_app();
         let note = Note { text: "keep".into(), ..Default::default() };
@@ -714,6 +821,7 @@ mod tests {
         let reply = answer_agent(
             Command::Run { args: vec!["add".into(), id.to_string(), "--text".into(), "expired".into()], cwd: String::new() },
             Instant::now() + Duration::from_millis(20),
+            || true,
         );
         assert_eq!(reply.code, 1);
         run::pump();

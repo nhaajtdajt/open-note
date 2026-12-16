@@ -44,7 +44,10 @@ pub fn write(lines: &[Vec<StyledSpan>], font: &str, size: f32) -> String {
             out += "}";
         }
     }
-    out + "\\par}"
+    if lines.len() > 1 && lines.last().is_some_and(Vec::is_empty) {
+        out += "\\par";
+    }
+    out + "}"
 }
 
 #[derive(Clone, Copy, Default)]
@@ -344,6 +347,16 @@ mod tests {
             want.extend(l);
         }
         assert_eq!(read(rtf.as_bytes()).unwrap(), want);
+    }
+
+    #[test]
+    fn rtf_only_ends_the_paragraph_when_the_selection_has_a_line_break() {
+        let word = vec![span("word", "")];
+        let fragment = write(std::slice::from_ref(&word), "Consolas", 14.0);
+        assert!(!fragment.ends_with("\\par}"));
+        assert_eq!(read(fragment.as_bytes()).unwrap(), word);
+        let full_line = write(&[word, vec![]], "Consolas", 14.0);
+        assert_eq!(read(full_line.as_bytes()).unwrap(), [span("word", ""), span("\r\n", "")]);
     }
 
     #[test]

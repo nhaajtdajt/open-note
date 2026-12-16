@@ -33,6 +33,37 @@ fn id(n: &Note) -> String {
 }
 
 #[test]
+fn a_cancelled_agent_append_keeps_the_note_after_reading_its_input_file() {
+    let mut host = with_notes();
+    let old = host.notes[0].text.clone();
+    let dir = Folder::new();
+    std::fs::write(dir.0.join("input.txt"), "new line").unwrap();
+    let args = ["add".into(), id(&host.notes[0]), "--file".into(), "input.txt".into()];
+    let cwd = dir.0.to_string_lossy();
+    let file = AgentCommands::input_file(&args).unwrap();
+    let input = AgentCommands::read_input(&file, &cwd);
+    std::fs::remove_file(dir.0.join("input.txt")).unwrap();
+    let (code, _) = AgentCommands::run_with_input(&args, &cwd, &mut host, &|| false, Some(input));
+    assert_eq!(code, 1);
+    assert_eq!(host.notes[0].text, old);
+}
+
+#[test]
+fn a_prepared_agent_append_uses_the_input_it_already_read() {
+    let mut host = with_notes();
+    let dir = Folder::new();
+    let path = dir.0.join("input.txt");
+    let cwd = dir.0.to_string_lossy();
+    std::fs::write(&path, "prepared line").unwrap();
+    let args = ["add".into(), id(&host.notes[0]), "--file".into(), "input.txt".into()];
+    let input = AgentCommands::read_input(&AgentCommands::input_file(&args).unwrap(), &cwd);
+    std::fs::remove_file(path).unwrap();
+    let (code, output) = AgentCommands::run_with_input(&args, &cwd, &mut host, &|| true, Some(input));
+    assert_eq!(code, 0, "{output}");
+    assert!(host.notes[0].text.ends_with("prepared line"));
+}
+
+#[test]
 fn no_arguments_prints_the_guide_with_the_style_and_language() {
     let mut host = with_notes();
     let (code, output) = run(&mut host, &[]);

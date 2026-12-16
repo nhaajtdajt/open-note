@@ -1,6 +1,6 @@
 ﻿//! Views/VideoView.cs: still picture, in-place video, and its controls.
 
-use super::attachment_view::{clock, fraction, icon, label, File, Host, Live, Playback, BORDER, MUTED, PAUSE, PLAY, SELECTED, SOUND};
+use super::attachment_view::{clock, fraction, icon, label, File, Host, Live, Playback, Preview, BORDER, MUTED, PAUSE, PLAY, SELECTED, SOUND};
 use opennote_core::ui::t;
 use opennote_platform::shell_media;
 use opennote_ui::editor::Attachment;
@@ -26,6 +26,7 @@ struct Still {
 pub(super) struct VideoView<A> {
     file: File,
     missing: bool,
+    preview_unavailable: bool,
     hover: bool,
     seeking: bool,
     still: Live<Still>,
@@ -35,10 +36,10 @@ pub(super) struct VideoView<A> {
 impl<A: Application> VideoView<A> {
     pub fn new(file: File, host: Host<A>) -> Self {
         let missing = !file.full.is_file();
-        let mut still = Live::new(Still::default());
-        if !missing {
+        let still = Live::new(Still::default());
+        let preview_unavailable = if !missing {
             let path = file.full.clone();
-            still.queue_preview(move |id| {
+            !still.queue_preview(Preview::Video, move |id| {
                 let image = shell_media::thumbnail(&path, 640);
                 let length = shell_media::length(&path);
                 host.deliver(id, (image, length), |still: &mut Still, (image, length)| {
@@ -46,9 +47,9 @@ impl<A: Application> VideoView<A> {
                     still.length = length;
                     still.image.is_some()
                 });
-            });
-        }
-        Self { file, missing, hover: false, seeking: false, still, playback: Playback::new(host, true) }
+            })
+        } else { false };
+        Self { file, missing, preview_unavailable, hover: false, seeking: false, still, playback: Playback::new(host, true) }
     }
 
     fn length(&self) -> Duration {
@@ -85,7 +86,9 @@ impl<A: Application> Attachment for VideoView<A> {
         let mut state = self.playback.state();
         state.frame((r.w * c.scale()).round() as u32, (r.h * c.scale()).round() as u32);
         let problem = if self.missing { Some(t("[video not found]")) }
-            else if state.failed { Some(t("Windows can't play this video here. Double-click to open it.")) }
+            else if state.failed || (self.preview_unavailable && !state.playing && state.image.is_none()) {
+                Some(t("Windows can't play this video here. Double-click to open it."))
+            }
             else { None };
 
         c.clip_round(r, RADIUS, |c| {

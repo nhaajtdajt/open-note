@@ -7,12 +7,13 @@ use crate::app::App;
 use crate::note_manager::NoteManager;
 use crate::views::attachment_view;
 use opennote_core::ui::t_with;
-use opennote_core::{image_store, Guid};
+use opennote_core::{image_store, Guid, ImageStore};
 use opennote_ui::data::Data;
 use opennote_ui::editor::Pos;
 use opennote_ui::gfx::*;
-use opennote_ui::{time, Event, WinId};
-use std::path::Path;
+use opennote_ui::{post, time, Event, WinId};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 const EXTENSIONS: [&str; 9] = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic"];
 
@@ -68,25 +69,11 @@ pub fn paste(m: &mut NoteManager, id: Guid) {
 fn try_insert(m: &mut NoteManager, id: Guid, data: &Data, drop_at: Option<Pos>) -> bool {
     let files: Vec<_> = data.files().into_iter().filter(|f| is_attachable(f) && f.is_file()).collect();
     if !files.is_empty() {
-        let mut at = drop_at;
-        if let Some(markup) = data.note_selection() {
-            let paths: Vec<_> = image_store::referenced(&markup).collect();
-            if let Some((w, _, images)) = m.all_three(id) {
-                w.editor.cancel_composition();
-                if let Some(at) = at {
-                    w.editor.select(at, at);
-                }
-                if !paths.is_empty() && paths.iter().all(|p| images.full_path(p).is_some_and(|f| files.contains(&f))) {
-                    w.editor.paste_markup(&markup, |p| attachment_view::make(images, p, w.win));
-                    super::text_changed(m, id);
-                    return true;
-                }
-                // A different data folder needs copies of the attachments.
-                w.editor.paste(data);
-                at = Some(w.editor.selection().caret);
-            }
+        if let Some(markup) = data.note_selection().filter(|markup| image_store::referenced(markup).next().is_some()) {
+            paste_with_copies(m, id, markup, files, drop_at);
+        } else {
+            media::insert_files(m, id, files, drop_at);
         }
-        media::insert_files(m, id, files, at);
         return true;
     }
     if data.text().is_some_and(|text| !text.trim().is_empty()) {
@@ -102,6 +89,66 @@ fn try_insert(m: &mut NoteManager, id: Guid, data: &Data, drop_at: Option<Pos>) 
         Err(reason) => show_notice(m, id, &t_with("Couldn't add the picture: {0}", &[&reason])),
     }
     true
+}
+
+fn paste_with_copies(m: &mut NoteManager, id: Guid, markup: String, files: Vec<PathBuf>, drop_at: Option<Pos>) {
+    let Some(w) = m.window(id) else { return };
+    let win = w.win;
+    let sel = w.editor.selection();
+    let (start, end) = drop_at.map_or((sel.start(), sel.end()), |at| (at, at));
+    let mark = w.editor.add_mark(start, end);
+    let version = w.editor.document().version;
+    let images = m.images.clone();
+    let worker = std::thread::Builder::new().name("Copy note selection".into()).spawn(move || {
+        let result = copy_selection(&images, &markup, &files);
+        post(move |a: &mut App| {
+            let m = &mut a.notes;
+            let Some((w, _, images)) = m.all_three(id).filter(|(w, _, _)| w.win == win) else { return };
+            let range = w.editor.mark(mark);
+            w.editor.drop_mark(mark);
+            if let Some((start, end)) = range.filter(|_| !w.editor.read_only) {
+                match result {
+                    Ok(markup) => {
+                        let end = if version == w.editor.document().version { end } else { start };
+                        w.editor.select(start, end);
+                        w.editor.paste_markup(&markup, |p| attachment_view::make(images, p, win));
+                        super::text_changed(m, id);
+                    }
+                    Err(error) => show_notice(m, id, &t_with("Couldn't add the file: {0}", &[&error])),
+                }
+            }
+        });
+    });
+    if let Err(e) = worker {
+        if let Some(w) = m.window(id) {
+            w.editor.drop_mark(mark);
+        }
+        show_notice(m, id, &t_with("Couldn't add the file: {0}", &[&e.to_string()]));
+    }
+}
+
+fn copy_selection(images: &ImageStore, markup: &str, files: &[PathBuf]) -> Result<String, String> {
+    let mut copies = HashMap::new();
+    let result = (|| {
+        for path in image_store::referenced(markup) {
+            if !copies.contains_key(path) {
+                let name = Path::new(path).file_name();
+                let file = files.iter().find(|f| f.file_name() == name)
+                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).to_string())?;
+                copies.insert(path, media::copy_file(images, file)?);
+            }
+        }
+        Ok(markup.split('\n').map(|line| {
+            image_store::image_line(line).and_then(|p| copies.get(p))
+                .map_or_else(|| line.trim_end_matches('\r').to_owned(), |path| image_store::line(path))
+        }).collect::<Vec<_>>().join("\r\n"))
+    })();
+    if result.is_err() {
+        for path in copies.values().filter_map(|p| images.full_path(p)) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    result
 }
 
 /// Puts an attachment on a line of its own, at a place or instead of the selection, with the caret left on
@@ -166,27 +213,52 @@ mod tests {
         #[link(name = "kernel32")]
         unsafe extern "system" { fn SetErrorMode(mode: u32) -> u32; }
         unsafe { SetErrorMode(0x8003); }
-        let folder = std::env::temp_dir().join(format!("mixed-paste-{}", Guid::new().to_n()));
-        run::install(App::scripted(folder.clone()));
-        run::with(|app: &mut App| {
-            let m = &mut app.notes;
-            let path = m.images.save(&[1], "png").unwrap();
-            let text = format!("**before**\r\n{}\r\nafter", image_store::line(&path));
-            let source = m.create_note(NewNote { text: text.clone(), activate: false, ..Default::default() });
-            let destination = m.create_note(NewNote { activate: false, ..Default::default() });
-            let w = m.window(source).unwrap();
-            w.editor.select_all();
-            let data = w.editor.copied().offered();
-            w.editor.delete_selection();
-            super::super::text_changed(m, source);
-            assert!(m.note(source).unwrap().text.is_empty());
-            assert!(try_insert(m, destination, &data, None));
-            super::super::text_changed(m, destination);
-            assert_eq!(m.note(destination).unwrap().text, text);
-            m.shutdown();
-        });
-        run::pump();
-        std::fs::remove_dir_all(folder).unwrap();
+        for same_store in [true, false] {
+            let folder = std::env::temp_dir().join(format!("mixed-paste-{}", Guid::new().to_n()));
+            let original = folder.join("original");
+            run::install(App::scripted(original.clone()));
+            let (data, path) = run::with(|app: &mut App| {
+                let m = &mut app.notes;
+                let path = m.images.save(&[1], "png").unwrap();
+                let text = format!("**before**\r\n{}\r\nafter", image_store::line(&path));
+                let source = m.create_note(NewNote { text, activate: false, ..Default::default() });
+                let w = m.window(source).unwrap();
+                w.editor.select_all();
+                let data = w.editor.copied().offered();
+                w.editor.delete_selection();
+                super::super::text_changed(m, source);
+                assert!(m.note(source).unwrap().text.is_empty());
+                (data, path)
+            });
+            if !same_store {
+                run::with(|app: &mut App| app.notes.shutdown());
+                run::install(App::scripted(folder.join("other")));
+            }
+            let destination = run::with(|app: &mut App| {
+                let m = &mut app.notes;
+                let id = m.create_note(NewNote { activate: false, ..Default::default() });
+                assert!(try_insert(m, id, &data, None));
+                id
+            });
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                run::pump();
+                let pasted = run::with(|app: &mut App| {
+                    let text = &app.notes.note(destination).unwrap().text;
+                    let Some(copied) = image_store::referenced(text).next() else { return false };
+                    assert_ne!(copied, path);
+                    assert_eq!(text, &format!("**before**\r\n{}\r\nafter", image_store::line(copied)));
+                    assert_eq!(std::fs::read(app.notes.images.full_path(copied).unwrap()).unwrap(), [1]);
+                    true
+                });
+                if pasted { break }
+                assert!(std::time::Instant::now() < until);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            run::with(|app: &mut App| app.notes.shutdown());
+            run::pump();
+            std::fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     #[test]

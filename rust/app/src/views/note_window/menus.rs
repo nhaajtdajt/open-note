@@ -150,6 +150,45 @@ fn color_row(id: Guid, current: &str) -> Item {
     Item::buttons(Size::new(22.0, 18.0), 176.0, buttons.collect())
 }
 
+type ExportJob = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+pub(crate) struct Exports {
+    queue: Option<std::sync::mpsc::Sender<ExportJob>>,
+    draining: bool,
+}
+
+impl Exports {
+    fn submit(&mut self, job: impl FnOnce() + Send + 'static) -> Result<(), String> {
+        if self.draining {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).to_string());
+        }
+        if self.queue.is_none() {
+            let (send, receive) = std::sync::mpsc::channel::<ExportJob>();
+            std::thread::Builder::new().name("Export notes".into()).spawn(move || {
+                for job in receive {
+                    job();
+                }
+            }).map_err(|e| e.to_string())?;
+            self.queue = Some(send);
+        }
+        self.queue.as_ref().unwrap().send(Box::new(job)).map_err(|e| e.to_string())
+    }
+
+    /// Call back once accepted jobs finish so slow storage cannot block the UI during quit.
+    pub(crate) fn finish(&mut self, resume: impl FnOnce(&mut App) + Send + 'static) -> bool {
+        if let Some(queue) = self.queue.take() {
+            self.draining = queue.send(Box::new(move || {
+                opennote_ui::post(move |app: &mut App| {
+                    app.exports.draining = false;
+                    resume(app);
+                });
+            })).is_ok();
+        }
+        self.draining
+    }
+}
+
 /// Saves a copy of the note: .onote (everything, to open again in Open Note, here or on another
 /// PC) or .txt (just the text). The note itself stays as it is.
 fn save_as_file(app: &mut App, id: Guid) {
@@ -164,7 +203,7 @@ fn save_as_file(app: &mut App, id: Guid) {
         let Some(note) = a.notes.note(id).cloned() else { return };
         let images = a.notes.images.clone();
         let too_big = t("the note's pictures are too big for one file.");
-        let worker = std::thread::Builder::new().name("Export note".into()).spawn(move || {
+        let submitted = a.exports.submit(move || {
             let result = write_file(&note, &images, &path, as_text, too_big);
             opennote_ui::post(move |a: &mut App| {
                 if a.notes.window(id).is_some_and(|w| w.win == win) {
@@ -176,8 +215,8 @@ fn save_as_file(app: &mut App, id: Guid) {
                 }
             });
         });
-        if let Err(e) = worker {
-            show_notice(&mut a.notes, id, &t_with("Couldn't save the file: {0}", &[&e.to_string()]));
+        if let Err(e) = submitted {
+            show_notice(&mut a.notes, id, &t_with("Couldn't save the file: {0}", &[&e]));
         }
     });
 }
@@ -237,6 +276,43 @@ fn attachment_bytes(file: &File, limit: u64, too_big: &str) -> Result<Vec<u8>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quitting_drains_exports_in_submission_order() {
+        use opennote_ui::run;
+        let dir = std::env::temp_dir().join(format!("export-order-{}", Guid::new().to_n()));
+        run::install(App::scripted(dir.clone()));
+        let file = dir.join("note.txt");
+        let (release, first) = std::sync::mpsc::channel();
+        let (done, finished) = std::sync::mpsc::channel();
+        run::with(|app: &mut App| {
+            for (text, gate) in [("older", Some(first)), ("newer", None)] {
+                let file = file.clone();
+                let images = app.notes.images.clone();
+                app.exports.submit(move || {
+                    if let Some(gate) = gate {
+                        gate.recv().unwrap();
+                    }
+                    let note = opennote_core::Note { text: text.into(), ..Default::default() };
+                    write_file(&note, &images, &file, true, "too big").unwrap();
+                }).unwrap();
+            }
+            assert!(app.exports.finish(move |_| { let _ = done.send(()); }));
+            assert!(!file.exists());
+        });
+        release.send(()).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            run::pump();
+            if finished.try_recv().is_ok() {
+                break;
+            }
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "newer\r\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn export_rejects_a_large_attachment_before_reading_it() {

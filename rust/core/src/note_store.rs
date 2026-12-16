@@ -6,6 +6,7 @@ use crate::note::{NoteFont, OldFlag, StoreData};
 use crate::note_tabs;
 use crate::sys::{self, FileError};
 use crate::text;
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -23,11 +24,12 @@ pub struct NoteStore {
     /// True when the notes came from notes.json itself (or there were none yet). After a fallback
     /// to the backup, files that only the newest notes used must not be cleaned up.
     pub loaded_cleanly: bool,
+    preserve_backup: Cell<bool>,
 }
 
 impl NoteStore {
     pub fn new(directory: impl Into<PathBuf>) -> Self {
-        NoteStore { directory: directory.into(), is_first_run: false, loaded_cleanly: false }
+        NoteStore { directory: directory.into(), is_first_run: false, loaded_cleanly: false, preserve_backup: Cell::new(false) }
     }
 
     pub fn file_path(&self) -> PathBuf {
@@ -67,29 +69,57 @@ impl NoteStore {
         }
 
         let current = try_read(&file)?;
+        let backup_data = if current.is_some() {
+            if backup.is_file() {
+                match sys::read_file(&backup) {
+                    Ok(bytes) => check_version(version_in(without_bom(&bytes)), &backup)?,
+                    Err(error) => {
+                        if let Some(data) = current {
+                            self.preserve_backup.set(true);
+                            self.loaded_cleanly = true;
+                            return Ok(data);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            None
+        } else {
+            try_read(&backup)?
+        };
         if temp.is_file() {
             // A complete staging file newer than the committed copies is the interrupted save.
-            let staged = try_read(&temp)?;
+            let staged = match if current.is_some() { sys::read_file(&temp) } else { read_with_retry(&temp) } {
+                Ok(bytes) => parse(&temp, &bytes)?,
+                Err(error) => {
+                    if let Some(data) = current {
+                        self.loaded_cleanly = true;
+                        return Ok(data);
+                    }
+                    return Err(error);
+                }
+            };
             let newer = |other: &Path| {
                 !other.is_file() || fs::metadata(&temp).and_then(|m| m.modified()).ok()
-                    .zip(fs::metadata(other).and_then(|m| m.modified()).ok()).is_some_and(|(temp, other)| temp >= other)
+                    .zip(fs::metadata(other).and_then(|m| m.modified()).ok()).is_some_and(|(temp, other)| temp > other)
             };
             if let Some(data) = staged.filter(|_| newer(&file) && newer(&backup)) {
+                self.set_aside(&backup, "bak.json")?;
                 if current.is_some() {
-                    // A newer-version backup still needs its original file.
-                    try_read_future_version(&backup)?;
                     sys::replace_file(&temp, &file, &backup)?;
                 } else {
                     self.set_aside(&file, "json")?;
-                    sys::move_file(&temp, &file)?;
+                    sys::move_new_file(&temp, &file)?;
                 }
                 self.loaded_cleanly = true;
                 return Ok(data);
             }
-            self.set_aside(&temp, "tmp.json")?;
+            let aside = self.set_aside(&temp, "tmp.json");
+            if current.is_none() {
+                aside?;
+            }
         }
         if let Some(data) = current {
-            try_read_future_version(&backup)?;
             self.loaded_cleanly = true;
             return Ok(data);
         }
@@ -97,7 +127,7 @@ impl NoteStore {
         // The main file is missing or damaged. Set it aside, never
         // silently discard anything, then fall back to the previous good version.
         self.set_aside(&file, "json")?;
-        if let Some(data) = try_read(&backup)? {
+        if let Some(data) = backup_data {
             return Ok(data);
         }
         self.set_aside(&backup, "bak.json")?; // otherwise the second save would overwrite it
@@ -117,7 +147,7 @@ impl NoteStore {
         if target.exists() {
             target = self.directory.join(format!("notes.corrupt-{}.{extension}", Guid::new().to_n()));
         }
-        sys::move_file(path, &target)
+        sys::move_new_file(path, &target)
     }
 
     fn temp_path(&self) -> PathBuf {
@@ -127,11 +157,18 @@ impl NoteStore {
     pub fn save(&self, data: &StoreData) -> Result<(), FileError> {
         sys::create_directory(&self.directory)?;
         let (file, temp) = (self.file_path(), self.temp_path());
-        sys::write_to_disk(&temp, &json::serialize(data)?)?;
+        let bytes = json::serialize(data)?;
+        self.set_aside(&temp, "tmp.json")?;
+        sys::write_to_disk(&temp, &bytes)?;
         if file.is_file() {
-            sys::replace_file(&temp, &file, &self.backup_path())
+            let backup = self.backup_path();
+            if self.preserve_backup.get() {
+                self.set_aside(&backup, "bak.json")?;
+                self.preserve_backup.set(false);
+            }
+            sys::replace_file(&temp, &file, &backup)
         } else {
-            sys::move_file(&temp, &file)
+            sys::move_new_file(&temp, &file)
         }
     }
 }
@@ -141,8 +178,11 @@ fn try_read(path: &Path) -> Result<Option<StoreData>, FileError> {
     if !path.is_file() {
         return Ok(None);
     }
-    let bytes = read_with_retry(path)?;
-    let bytes = without_bom(&bytes);
+    parse(path, &read_with_retry(path)?)
+}
+
+fn parse(path: &Path, bytes: &[u8]) -> Result<Option<StoreData>, FileError> {
+    let bytes = without_bom(bytes);
     let Ok(Some(mut data)) = json::deserialize::<StoreData>(bytes, false) else {
         check_version(version_in(bytes), path)?;
         return Ok(None);
@@ -150,13 +190,16 @@ fn try_read(path: &Path) -> Result<Option<StoreData>, FileError> {
     check_version(data.version, path)?;
     let mut ids: std::collections::HashSet<_> = data.notes.iter().map(|n| n.id).collect();
     let mut seen = std::collections::HashSet::new();
-    for n in &mut data.notes {
+    for (index, n) in data.notes.iter_mut().enumerate() {
         if !seen.insert(n.id) {
+            // Keep repaired IDs stable even if the collection is never written.
+            let mut candidate = u128::from_be_bytes(n.id.0).wrapping_add((index as u128) << 96);
             loop {
-                n.id = Guid::new();
+                n.id = Guid(candidate.to_be_bytes());
                 if ids.insert(n.id) {
                     break;
                 }
+                candidate = candidate.wrapping_add(1 << 96);
             }
         }
         n.nulls.retain(|name| !matches!(*name, "text" | "heading"));
@@ -185,14 +228,6 @@ fn check_version(version: i32, path: &Path) -> Result<(), FileError> {
         });
     }
     Ok(())
-}
-
-fn try_read_future_version(path: &Path) -> Result<(), FileError> {
-    if !path.is_file() {
-        return Ok(());
-    }
-    let raw = read_with_retry(path)?;
-    check_version(version_in(without_bom(&raw)), path)
 }
 
 fn version_in(bytes: &[u8]) -> i32 {

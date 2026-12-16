@@ -43,6 +43,17 @@ pub struct Reply {
     pub output: String,
 }
 
+pub struct Request {
+    pub deadline: Instant,
+    pipe: Arc<Handle>,
+}
+
+impl Request {
+    pub fn active(&self) -> bool {
+        Instant::now() < self.deadline && unsafe { PeekNamedPipe(self.pipe.0, None, 0, None, None, None) }.is_ok()
+    }
+}
+
 /// A named pipe that only this Windows user can open. Each connection carries one command.
 /// Dropping it stops listening (without waiting for a command still being run).
 pub struct AgentServer {
@@ -57,10 +68,14 @@ impl AgentServer {
 
     /// Passes the connection's remaining time through to the command handler.
     pub fn start_deadlined(instance_id: &str, run: impl Fn(Command, Instant) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
+        Self::start_guarded(instance_id, move |command, request| run(command, request.deadline))
+    }
+
+    pub fn start_guarded(instance_id: &str, run: impl Fn(Command, Request) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
         Self::start_with(instance_id, Duration::from_secs(30), run)
     }
 
-    fn start_with(instance_id: &str, deadline: Duration, run: impl Fn(Command, Instant) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
+    fn start_with(instance_id: &str, deadline: Duration, run: impl Fn(Command, Request) -> Reply + Send + 'static) -> windows::core::Result<AgentServer> {
         let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None)? }));
         let (name, stopped) = (pipe_name(instance_id), stop.clone());
         std::thread::spawn(move || {
@@ -85,8 +100,8 @@ impl Drop for AgentServer {
 
 /// One pipe, reused for every command: making a new one while the command still holds the old one
 /// fails, and left the app deaf for half a second after each command.
-fn listen(name: &HSTRING, stop: &Handle, deadline: Duration, run: &impl Fn(Command, Instant) -> Reply) -> io::Result<()> {
-    let pipe = Pipe { handle: create_pipe(name)?, stop };
+fn listen(name: &HSTRING, stop: &Handle, deadline: Duration, run: &impl Fn(Command, Request) -> Reply) -> io::Result<()> {
+    let pipe = Pipe { handle: Arc::new(create_pipe(name)?), stop };
     loop {
         pipe.io(None, |ov| unsafe { ConnectNamedPipe(pipe.handle.0, Some(ov)) })?;
         // A client that never finishes its request can't block the next one.
@@ -95,9 +110,9 @@ fn listen(name: &HSTRING, stop: &Handle, deadline: Duration, run: &impl Fn(Comma
     }
 }
 
-fn serve(pipe: &Pipe, deadline: Instant, run: &impl Fn(Command, Instant) -> Reply) -> io::Result<()> {
+fn serve(pipe: &Pipe, deadline: Instant, run: &impl Fn(Command, Request) -> Reply) -> io::Result<()> {
     let line = read_request(|buffer| pipe.read(buffer, deadline))?;
-    let reply = run(parse_request(&line)?, deadline);
+    let reply = run(parse_request(&line)?, Request { deadline, pipe: pipe.handle.clone() });
     let answer = format!("{}\n", json!({ "Code": reply.code, "Output": reply.output }));
     let mut rest = answer.as_bytes();
     while !rest.is_empty() {
@@ -150,7 +165,7 @@ fn parse_request(line: &[u8]) -> io::Result<Command> {
 }
 
 struct Pipe<'a> {
-    handle: Handle,
+    handle: Arc<Handle>,
     stop: &'a Handle,
 }
 
@@ -264,7 +279,8 @@ pub fn run_client(args: &[String], data_directory: &str, instance_id: &str, cust
 /// Hands a note file to the running app (a second launch, e.g. a double-click on an .onote file). False if it doesn't answer.
 pub fn send_open_file(instance_id: &str, file: &str) -> bool {
     let Ok(Some(pipe)) = try_connect(instance_id, Duration::from_secs(10)) else { return false };
-    ask(pipe, &[OPEN_FILE_REQUEST.to_string(), file.to_string()], "").is_ok_and(|line| !line.is_empty())
+    ask(pipe, &[OPEN_FILE_REQUEST.to_string(), file.to_string()], "").ok()
+        .and_then(|line| serde_json::from_slice::<Value>(&line).ok()).is_some_and(|reply| reply["Code"].as_i64() == Some(0))
 }
 
 fn ask(mut pipe: File, args: &[String], cwd: &str) -> io::Result<Vec<u8>> {
@@ -448,6 +464,27 @@ mod tests {
         broken.write_all(b"not json\n").unwrap();
         drop(broken);
         assert!(send_open_file(&id, "x"));
+    }
+
+    #[test]
+    fn the_request_becomes_inactive_when_its_client_disconnects() {
+        let id = id("cancel");
+        let (ready, started) = std::sync::mpsc::channel();
+        let (done, answer) = std::sync::mpsc::channel();
+        let _server = AgentServer::start_guarded(&id, move |command, request| {
+            let _ = ready.send(request.active());
+            let until = Instant::now() + Duration::from_secs(2);
+            while request.active() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = done.send(!request.active() && Instant::now() < request.deadline);
+            echo(command)
+        }).unwrap();
+        let mut pipe = try_connect(&id, Duration::from_secs(5)).unwrap().unwrap();
+        pipe.write_all(b"{\"Args\":[\"add\"]}\n").unwrap();
+        assert_eq!(started.recv_timeout(Duration::from_secs(3)), Ok(true));
+        drop(pipe);
+        assert_eq!(answer.recv_timeout(Duration::from_secs(3)), Ok(true));
     }
 
     #[test]

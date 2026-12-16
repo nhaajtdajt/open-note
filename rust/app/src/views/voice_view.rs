@@ -1,6 +1,6 @@
 ﻿//! Views/VoiceView.cs: waveform, play, seek and speed.
 
-use super::attachment_view::{clock, fraction, icon, label, File, Host, Live, Playback, BAR_STEP, BAR_WIDTH, PAUSE, PLAY, SELECTED};
+use super::attachment_view::{clock, fraction, icon, label, File, Host, Live, Playback, Preview, BAR_STEP, BAR_WIDTH, PAUSE, PLAY, SELECTED};
 use opennote_core::{ui::t, wave_file};
 use opennote_ui::editor::Attachment;
 use opennote_ui::gfx::{Canvas, Color, Point, Rect, Size};
@@ -38,9 +38,9 @@ fn problem(e: &io::Error) -> &'static str {
 
 impl<A: Application> VoiceView<A> {
     pub fn new(file: File, host: Host<A>) -> Self {
-        let mut wave = Live::new(Wave::default());
+        let wave = Live::new(Wave::default());
         let path = file.full.clone();
-        wave.queue_preview(move |id| {
+        if !wave.queue_preview(Preview::Voice, move |id| {
             let result = std::fs::File::open(path).and_then(|mut reader| wave_file::read_waveform(&mut reader, 96));
             host.deliver(id, result, |wave: &mut Wave, result| {
                 match result {
@@ -49,7 +49,9 @@ impl<A: Application> VoiceView<A> {
                 }
                 false
             });
-        });
+        }) {
+            wave.state.borrow_mut().problem = Some(BAD);
+        }
         Self { file, wave, speed: 0, seeking: false, playback: Playback::new(host, false) }
     }
 }

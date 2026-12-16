@@ -1,6 +1,6 @@
 ﻿//! Views/PictureView.cs, and storing pictures (NoteWindow.Pictures.cs).
 
-use super::attachment_view::{File, Host, Live, BORDER, SELECTED};
+use super::attachment_view::{File, Host, Live, Preview, BORDER, SELECTED};
 use opennote_core::{ui::t, FileError, ImageStore, PictureError};
 use opennote_ui::editor::Attachment;
 use opennote_ui::gfx::{self, Canvas, Color, Image, PictureInfo, Point, Rect, Size, Text, TextStyle};
@@ -46,14 +46,17 @@ impl<A: Application> PictureView<A> {
     fn sharpen(&self, shown: u32) {
         let mut p = self.picture.state.borrow_mut();
         let Some(info) = p.info else { return };
-        let target = decode_width(info.w, shown);
+        let mut target = decode_width(info.w, shown);
+        if p.image.is_none() {
+            target = target.min(FIRST_DECODE);
+        }
         p.request.store(target, Relaxed);
         if target <= p.decoded || p.decoding {
             return;
         }
         p.decoding = true;
-        let (host, id, path, request, decoded) = (self.host, self.picture.id, self.file.full.clone(), p.request.clone(), p.decoded);
-        std::thread::spawn(move || {
+        let (host, path, request, decoded) = (self.host, self.file.full.clone(), p.request.clone(), p.decoded);
+        if !self.picture.queue_preview(Preview::Picture, move |id| {
             let mut width = target;
             loop {
                 std::thread::sleep(Duration::from_millis(120));
@@ -82,7 +85,14 @@ impl<A: Application> PictureView<A> {
                 }
                 false
             });
-        });
+        }) {
+            p.decoding = false;
+            p.decoded = target;
+            if p.image.is_none() {
+                p.info = None;
+                self.host.win.invalidate();
+            }
+        }
     }
 
     fn measure(&self, width: f32, scale: f32, selected: bool) -> Size {
@@ -93,8 +103,6 @@ impl<A: Application> PictureView<A> {
                 let first = decode_width(info.w, shown).min(FIRST_DECODE);
                 // A PNG decoder may read every source pixel even for a small preview.
                 if u64::from(info.w) * u64::from(info.h) > SYNC_PIXELS {
-                    drop(p);
-                    self.sharpen(first);
                     return measured_picture(width, scale, info.w, (info.w, info.h), selected);
                 }
                 p.image = gfx::decode_file(&self.file.full, first).ok().and_then(|pixels| Image::new(&pixels).ok());
@@ -174,7 +182,10 @@ impl<A: Application> Attachment for PictureView<A> {
             }
             drop(p);
             self.sharpen((area.w * c.scale()).ceil() as u32);
-        } else if !p.decoding {
+        } else if p.info.is_some() {
+            drop(p);
+            self.sharpen((inner.w * c.scale()).ceil() as u32);
+        } else {
             let text = Text::single(t(p.problem), &self.text.get());
             c.clip(inner, |c| c.text(&text, Point::new(inner.x + 6.0, inner.y + 3.0), ink.fade(0.5)));
         }
@@ -200,6 +211,21 @@ pub fn save_file(images: &ImageStore, file: &Path) -> Result<String, PictureErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measuring_an_offscreen_huge_picture_does_not_start_a_decode() {
+        let picture = PictureView::<crate::app::App> {
+            file: File { full: PathBuf::new(), relative: String::new() },
+            host: Host::for_test(),
+            picture: Live::new(Picture {
+                info: Some(PictureInfo { w: 20_000, h: 20_000, orientation: 1 }),
+                image: None, decoded: 0, problem: BAD, request: Arc::default(), decoding: false,
+            }),
+            text: Cell::new(TextStyle::new("Consolas", 14.0)),
+        };
+        assert_eq!(picture.measure(250.0, 1.0, false), Size::new(250.0, 250.0));
+        assert!(!picture.picture.state.borrow().decoding);
+    }
 
     #[test]
     fn picture_fits_the_dpi_and_decodes_in_steps() {
