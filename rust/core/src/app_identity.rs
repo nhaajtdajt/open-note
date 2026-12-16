@@ -4,7 +4,7 @@
 pub struct AppIdentity;
 
 impl AppIdentity {
-    pub const IS_LAB: bool = true;
+    pub const IS_LAB: bool = false;
     pub const NAME: &'static str = if Self::IS_LAB { "Open Note Lab" } else { "Open Note" };
 
     /// The data folder's name under %LOCALAPPDATA%.

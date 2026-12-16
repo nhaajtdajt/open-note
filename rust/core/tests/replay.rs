@@ -101,6 +101,10 @@ fn expected_answer(name: &str, args: &[Node], recorded: &Node) -> Node {
             }
         }
     }
+    // The answers were recorded from the C# Lab build (Ctrl+Alt+Shift+...); the shipped app uses Ctrl+Alt+...
+    if let Node::Str(Some(text)) = recorded {
+        return Node::Str(Some(text.replace("Ctrl+Alt+Shift+", opennote_core::AppIdentity::HOTKEY_PREFIX)));
+    }
     recorded.clone()
 }
 
